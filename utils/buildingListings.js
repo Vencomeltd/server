@@ -70,7 +70,12 @@ async function attachBuildingStats(properties) {
   }
   return properties.map((p) =>
     p?.listingType === "building"
-      ? { ...plain(p), ...summariseUnits(byBuilding.get(String(p._id)) || []) }
+      ? {
+          ...plain(p),
+          ...summariseUnits(byBuilding.get(String(p._id)) || []),
+          // Published rooms, let or not: a building with none is hidden from guests.
+          liveRooms: (byBuilding.get(String(p._id)) || []).length,
+        }
       : p
   );
 }

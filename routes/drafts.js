@@ -13,7 +13,8 @@ const authed = [auth, actAsHost];
 router.get("/", authed, async (req, res) => {
   try {
     const drafts = await Draft.find({ host: req.user.id })
-      .select("title step coverImage createdAt updatedAt")
+      // listingType and parentBuilding let a building list its draft rooms.
+      .select("title step coverImage createdAt updatedAt formData.listingType formData.parentBuilding")
       .sort({ updatedAt: -1 });
     res.json({ drafts });
   } catch (err) {
