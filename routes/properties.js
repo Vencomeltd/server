@@ -235,9 +235,12 @@ const uploadFilesToR2 = async (files) => {
   });
 };
 
-const deleteFilesFromR2 = async (imageUrls) => {
+// A photo can be shared (a duplicated listing keeps the original's links), so
+// a file is only removed when no listing other than `ownerId` uses it.
+const deleteFilesFromR2 = async (imageUrls, ownerId) => {
   const deletePromises = imageUrls.map(async (url) => {
     try {
+      if (await Property.exists({ _id: { $ne: ownerId }, images: url })) return;
       const filename = url.split("/").pop();
       await deleteFromR2(filename);
     } catch (error) {
@@ -1772,7 +1775,7 @@ router.put("/units/:unitId", auth, listingUpload, jsonBodyAsForm, async (req, re
 async function removeListing(property) {
   if (property.images?.length > 0) {
     try {
-      await deleteFilesFromR2(property.images);
+      await deleteFilesFromR2(property.images, property._id);
     } catch (deleteError) {
       console.error("Error deleting images from R2:", deleteError);
     }
@@ -1783,7 +1786,7 @@ async function removeListing(property) {
   if (property.listingType === "building") {
     const rooms = await Property.find({ parentBuilding: property._id, listingType: "unit" }).select("images");
     for (const room of rooms) {
-      if (room.images?.length > 0) await deleteFilesFromR2(room.images);
+      if (room.images?.length > 0) await deleteFilesFromR2(room.images, room._id);
     }
     await Property.deleteMany({ parentBuilding: property._id, listingType: "unit" });
   }
@@ -2530,7 +2533,8 @@ router.delete("/:id/images", auth, async (req, res) => {
     }
 
     try {
-      await deleteFilesFromR2(imageUrls);
+      // Only this listing's own photos can be removed through this route.
+      await deleteFilesFromR2(imageUrls.filter((url) => property.images.includes(url)), property._id);
     } catch (deleteError) {
       console.error("Error deleting from R2:", deleteError);
       return res
