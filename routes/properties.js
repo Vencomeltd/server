@@ -30,6 +30,7 @@ const {
   MAX_UNITS_PER_BUILDING,
   attachBuildingStats,
   buildingUnitsDetail,
+  hiddenRooms,
   cleanUnitDetails,
   publicListingFilter,
   roomPath,
@@ -1507,6 +1508,7 @@ router.get("/:id", async (req, res) => {
         const detail = await buildingUnitsDetail(publicProperty);
         const isOwner = Boolean(requesterId) && String(cachedProperty.host?._id || cachedProperty.host) === requesterId;
         if (!detail.units.length && !isOwner && !requesterIsAdmin) return res.status(404).json({ error: "Property not found" });
+        if (isOwner || requesterIsAdmin) detail.hiddenUnits = await hiddenRooms(cachedProperty._id);
         return res.json({ success: true, property: { ...publicProperty, ...detail }, cached: true });
       }
     }
@@ -1551,6 +1553,7 @@ router.get("/:id", async (req, res) => {
       if (!buildingDetail.units.length && !isOwner && !requesterIsAdmin) {
         return res.status(404).json({ error: "Property not found" });
       }
+      if (isOwner || requesterIsAdmin) buildingDetail.hiddenUnits = await hiddenRooms(property._id);
     }
 
     if (property.isActive) {
@@ -2170,7 +2173,12 @@ router.patch("/:id/status", auth, async (req, res) => {
     const property = await Property.findById(req.params.id);
     if (!property) return res.status(404).json({ error: "Property not found" });
 
-    if (property.host.toString() !== req.user.id) {
+    // A room is managed from its building's editor, which admins use too.
+    const allowed =
+      property.listingType === "unit"
+        ? await canManageListing(req.user.id, property)
+        : property.host.toString() === req.user.id;
+    if (!allowed) {
       return res.status(403).json({
         error: "Unauthorized: You are not the host of this property",
       });
