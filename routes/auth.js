@@ -643,7 +643,7 @@ router.post("/referrals/invite", async (req, res) => {
           <p>Hi ${name || "there"},</p>
           <p>${referrerName} thinks you'd be a great fit for VenCome — the UK and Middle East's leading B2B commercial space marketplace.</p>
           <p>List your commercial space and start earning. It only takes a few minutes to get started.</p>
-          <a href="https://www.vencome.com/login?role=host" style="display:inline-block;margin:20px 0;padding:14px 28px;background:#305CDE;color:#fff;text-decoration:none;border-radius:10px;font-weight:700;font-size:15px;">List My Space</a>
+          <a href="https://www.vencome.com/create-space" style="display:inline-block;margin:20px 0;padding:14px 28px;background:#305CDE;color:#fff;text-decoration:none;border-radius:10px;font-weight:700;font-size:15px;">List My Space</a>
           <p style="color:#6B7280;font-size:13px;">If you have any questions, contact us at support@vencome.com</p>
           <p style="color:#6B7280;font-size:13px;">The VenCome Team</p>
         </div>

@@ -1914,7 +1914,7 @@ router.post("/users/:id/verify", async (req, res) => {
             <h2 style="color:#0A1628;">Congratulations, ${name}! 🎉</h2>
             <p>Your VenCome account has been officially verified. You will now display the <strong>VenCome Verified ✓</strong> badge on your profile and listings.</p>
             <p>This badge shows customers that you are a trusted, professional host on the platform.</p>
-            <a href="https://www.vencome.com" style="display:inline-block;padding:14px 28px;background:#305CDE;color:#fff;text-decoration:none;border-radius:10px;font-weight:700;">View Your Profile</a>
+            <a href="https://www.vencome.com/profile" style="display:inline-block;padding:14px 28px;background:#305CDE;color:#fff;text-decoration:none;border-radius:10px;font-weight:700;">View Your Profile</a>
             <p style="color:#6B7280;font-size:13px;margin-top:24px;">The VenCome Team</p>
           </div>
         `,
