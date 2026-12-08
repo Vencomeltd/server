@@ -5,6 +5,8 @@ const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { adminAuth, requireAdminRole } = require("../middleware/auth");
 const User = require("../models/User");
+const Conversation = require("../models/Conversation");
+const Message = require("../models/Message");
 const Booking = require("../models/Booking");
 const Property = require("../models/Property");
 const Draft = require("../models/Draft");
@@ -155,6 +157,70 @@ router.use(["/users", "/verifications", "/reports", "/properties", "/bookings", 
 router.use(["/payments", "/payouts", "/invoices", "/commission"], requireAdminRole("finance"));
 router.use(["/markets", "/categories", "/broadcast"], requireAdminRole("content"));
 router.use(["/team", "/settings"], requireAdminRole());
+
+// ─── Host and guest messages (read only) ─────────────────────────────────────
+// VenCome staff can read any conversation, for support and safety. Reading
+// changes nothing: no unread flags, no notifications. Each open is logged.
+router.use("/conversations", requireAdminRole("support"));
+
+router.get("/conversations", async (req, res) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = 30;
+    const search = String(req.query.search || "").trim().slice(0, 100);
+    let filter = {};
+    if (search) {
+      const match = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      const [people, listings] = await Promise.all([
+        User.find({ $or: [{ email: match }, { firstName: match }, { lastName: match }, { displayName: match }] }).select("_id").limit(200),
+        Property.find({ title: match }).select("_id").limit(200),
+      ]);
+      const peopleIds = people.map((p) => p._id);
+      filter = {
+        $or: [
+          { host: { $in: peopleIds } },
+          { guest: { $in: peopleIds } },
+          { property: { $in: listings.map((l) => l._id) } },
+          { lastMessage: match },
+        ],
+      };
+    }
+    const [conversations, total] = await Promise.all([
+      Conversation.find(filter)
+        .sort({ lastMessageAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate("host", "firstName lastName displayName email")
+        .populate("guest", "firstName lastName displayName email")
+        .populate("property", "title"),
+      Conversation.countDocuments(filter),
+    ]);
+    res.json({ conversations, total, page, pages: Math.max(1, Math.ceil(total / limit)) });
+  } catch (err) {
+    console.error("Admin conversations error:", err);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+router.get("/conversations/:id", async (req, res) => {
+  try {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid conversation ID" });
+    const conversation = await Conversation.findById(req.params.id)
+      .populate("host", "firstName lastName displayName email")
+      .populate("guest", "firstName lastName displayName email")
+      .populate("property", "title");
+    if (!conversation) return res.status(404).json({ error: "Conversation not found" });
+    const messages = await Message.find({ conversation: conversation._id })
+      .sort({ createdAt: 1 })
+      .populate("sender", "firstName lastName displayName");
+    console.log(`[Audit] Admin ${req.user.id} opened conversation ${conversation._id}`);
+    res.json({ conversation, messages });
+  } catch (err) {
+    console.error("Admin conversation error:", err);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
 // SEO landing-page intros (write + approve) -- see routes/adminLandingPages.js.
 router.use("/landing-pages", requireAdminRole("content"), require("./adminLandingPages"));
 
