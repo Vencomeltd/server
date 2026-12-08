@@ -1986,8 +1986,31 @@ const updateListingHandler = async (req, res) => {
       }
     }
 
+    // The full list of categories a listing sits under; the first is the main
+    // one. Rooms take their building's, so theirs is never changed here.
+    let categories;
+    if (!isUnit && req.body.categories !== undefined) {
+      try {
+        categories = typeof req.body.categories === "string" ? JSON.parse(req.body.categories) : req.body.categories;
+      } catch {
+        categories = null;
+      }
+      categories = Array.isArray(categories) ? [...new Set(categories.map(String))] : [];
+      const valid =
+        categories.length > 0 &&
+        categories.every((id) => /^[a-f0-9]{24}$/i.test(id)) &&
+        (await Category.countDocuments({ _id: { $in: categories } })) === categories.length;
+      if (!valid) {
+        cleanupTempFiles([
+          ...(req.files?.images || []),
+          ...(req.files?.cqcDocuments || []),
+        ]);
+        return res.status(400).json({ error: "Invalid categories" });
+      }
+    }
+
     if (req.files?.images?.length > 0) {
-      if (isUnit && property.images.length + req.files.images.length > MAX_ROOM_PHOTOS) {
+      if (isUnit &&property.images.length + req.files.images.length > MAX_ROOM_PHOTOS) {
         cleanupTempFiles(req.files.images);
         return res.status(400).json({ error: `A room can have at most ${MAX_ROOM_PHOTOS} photos` });
       }
@@ -2064,6 +2087,10 @@ const updateListingHandler = async (req, res) => {
     }
     if (bookingSettings) property.bookingSettings = bookingSettings;
     if (category) property.category = category;
+    if (categories) {
+      property.categories = categories;
+      property.category = categories[0];
+    }
     if (unitDetails) property.unitDetails = unitDetails;
     if (req.body.unitsCount !== undefined && !isUnit) {
       property.unitsCount = parseInt(req.body.unitsCount, 10) || 1;
