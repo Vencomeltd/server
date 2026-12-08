@@ -103,6 +103,10 @@ const sendEmail = async ({ to, subject, text, html, attachments = [], category }
       subject,
       text,
       html,
+      // Links must go straight to vencome.com. SendGrid's click tracking
+      // rewrites them to a tracking subdomain with no valid certificate, which
+      // browsers flag as not secure.
+      trackingSettings: { clickTracking: { enable: false, enableText: false } },
     };
 
     if (attachments.length > 0) {
