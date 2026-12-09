@@ -4,6 +4,7 @@ const path = require("path");
 const fs = require("fs");
 const router = express.Router();
 const uploadToR2 = require("../utils/uploadService");
+const auth = require("../middleware/auth");
 
 // Configure multer storage
 const storage = multer.diskStorage({
@@ -41,8 +42,8 @@ const upload = multer({
   },
 });
 
-// POST /upload
-router.post("/", upload.single("file"), async (req, res) => {
+// POST /upload -- signed-in users only, checked before multer touches the file.
+router.post("/", auth, upload.single("file"), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({
