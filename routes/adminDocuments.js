@@ -10,7 +10,8 @@ const { adminAuth, requireAdminRole } = require("../middleware/auth");
 const Document = require("../models/Document");
 const DocumentFolder = require("../models/DocumentFolder");
 const storage = require("../utils/documentStorage");
-const { listUploads, KINDS } = require("../utils/uploadsIndex");
+const { listUploads, fileName, KINDS } = require("../utils/uploadsIndex");
+const { Readable } = require("stream");
 
 const router = express.Router();
 router.use(adminAuth, requireAdminRole());
@@ -56,6 +57,34 @@ router.get("/uploads", async (req, res) => {
   } catch (err) {
     console.error("List uploads error:", err);
     res.status(500).json({ error: "Server error" });
+  }
+});
+
+// GET /uploads/download?url=... -- one of the site's own files, as a download
+// under its display name. Only files in this site's storage: any other address
+// is refused, so this can't be used to fetch arbitrary links.
+router.get("/uploads/download", async (req, res) => {
+  let target;
+  try {
+    target = new URL(String(req.query.url || ""));
+    if (target.origin !== new URL(process.env.R2_PUBLIC_URL).origin) throw new Error("other host");
+  } catch {
+    return res.status(400).json({ error: "That isn't a file stored by this site" });
+  }
+  try {
+    const upstream = await fetch(target, { redirect: "error", signal: AbortSignal.timeout(60000) });
+    if (!upstream.ok || !upstream.body) return res.status(404).json({ error: "File not found" });
+    const name = fileName(target.href).replace(/["\\\r\n]/g, "");
+    res.set({
+      "Content-Type": upstream.headers.get("content-type") || "application/octet-stream",
+      "Content-Disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "X-Content-Type-Options": "nosniff",
+    });
+    audit(req, `downloaded website upload ${name}`);
+    Readable.fromWeb(upstream.body).on("error", () => res.destroy()).pipe(res);
+  } catch (err) {
+    console.error("Download upload error:", err.message);
+    if (!res.headersSent) res.status(502).json({ error: "Couldn't fetch the file" });
   }
 });
 

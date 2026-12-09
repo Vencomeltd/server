@@ -106,4 +106,31 @@ async function listUploads() {
   return [...files.values()];
 }
 
-module.exports = { listUploads, fileName, fileType, linksIn, KINDS };
+// Pictures an admin may reuse on a blog, category or listing: the site's own
+// listing, blog and category images. Never ID documents, profile photos,
+// support attachments or damage-claim photos. Lighter than listUploads (three
+// collections, not seven) because the picker opens often.
+async function listReusableImages() {
+  const newest = { createdAt: -1 };
+  const [properties, blogs, categories] = await Promise.all([
+    Property.find().select("title images coverImage").sort(newest).lean(),
+    Blog.find().select("title coverImage ogImage content").sort(newest).lean(),
+    Category.find().select("name image subcategories").lean(),
+  ]);
+  const images = new Map();
+  const add = (url, label, usedFor) => {
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url) || NOT_OURS.test(url) || images.has(url) || fileType(url) !== "image") return;
+    images.set(url, { url, name: fileName(url), type: "image", label, usedFor });
+  };
+  for (const p of properties) for (const url of [p.coverImage, ...(p.images || [])]) add(url, "Listing photo", p.title);
+  for (const b of blogs) {
+    const inText = String(b.content || "").match(/https?:\/\/[^\s"'()<>]+\.(?:jpe?g|png|webp|gif|avif)/gi) || [];
+    for (const url of [b.coverImage, b.ogImage, ...inText]) add(url, "Blog image", b.title);
+  }
+  for (const c of categories) {
+    for (const url of linksIn([c.image, (c.subcategories || []).map((s) => s.image)])) add(url, "Category image", c.name);
+  }
+  return [...images.values()];
+}
+
+module.exports = { listUploads, listReusableImages, fileName, fileType, linksIn, KINDS };

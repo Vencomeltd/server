@@ -338,6 +338,7 @@ app.use("/api/admin/leases", require("./routes/adminLeases"));
 app.use("/api/site-content", require("./routes/siteContent").publicRouter);
 app.use("/api/admin/site-content", require("./routes/siteContent").adminRouter);
 app.use("/api/admin/documents", require("./routes/adminDocuments"));
+app.use("/api/admin/upload-images", require("./routes/adminUploadImages"));
 app.use("/api/admin/data", require("./routes/adminData"));
 app.use("/api/admin", require("./routes/admin"));
 app.use("/api/calendar", require("./routes/calendarSync"));
