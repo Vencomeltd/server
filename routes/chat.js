@@ -5,25 +5,20 @@ const Conversation = require("../models/Conversation");
 const Message = require("../models/Message");
 const containsBlockedContent = require("../utils/messageFilter");
 const { publicHostPopulate } = require("../utils/hostName");
+const { isParticipant } = require("../utils/conversationAccess");
 
-/**
- * Get or create conversation
- */
-router.post("/conversation/:bookingId", auth, async (req, res) => {
-  const { bookingId } = req.params;
-
-  let conversation = await Conversation.findOne({ booking: bookingId });
-
-  if (!conversation) {
-    conversation = await Conversation.create({
-      booking: bookingId,
-      guest: req.user.id,
-      host: req.body.hostId,
-    });
+// Reading or writing one conversation is for its host and guest only.
+const participantOnly = async (req, res, next) => {
+  try {
+    if (!(await isParticipant(req.params.conversationId, req.user.id))) {
+      return res.status(403).json({ error: "Not authorised" });
+    }
+    next();
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Server error" });
   }
-
-  res.json(conversation);
-});
+};
 
 router.get("/conversations", auth, async (req, res) => {
   try {
@@ -60,7 +55,7 @@ router.get("/conversations", auth, async (req, res) => {
   }
 });
 
-router.get("/:conversationId", auth, async (req, res) => {
+router.get("/:conversationId", auth, participantOnly, async (req, res) => {
   try {
     // Fetch the conversation with guest and host details
     const conversation = await Conversation.findById(req.params.conversationId)
@@ -93,7 +88,7 @@ router.get("/:conversationId", auth, async (req, res) => {
 /**
  * Send message
  */
-router.post("/:conversationId", auth, async (req, res) => {
+router.post("/:conversationId", auth, participantOnly, async (req, res) => {
   const io = req.app.get("io");
   const { text } = req.body;
   console.log(req.params);
@@ -115,7 +110,7 @@ router.post("/:conversationId", auth, async (req, res) => {
   res.status(201).json(message);
 });
 
-router.post("/read/:conversationId", auth, async (req, res) => {
+router.post("/read/:conversationId", auth, participantOnly, async (req, res) => {
   await Message.updateMany(
     {
       conversation: req.params.conversationId,

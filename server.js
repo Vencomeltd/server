@@ -26,8 +26,6 @@ const draftRoutes = require("./routes/drafts");
 const chatRoutes = require("./routes/chat");
 const http = require("http");
 const socketIo = require("socket.io");
-const Message = require("./models/Message");
-const Conversation = require("./models/Conversation");
 const SupportTicket = require("./models/SupportTicket");
 const User = require("./models/User");
 const setupEscrowRelease = require("./utils/releaseEscrow");
@@ -48,7 +46,7 @@ const setupAppleCalendarSync = require("./utils/syncAppleCalendars");
 const cron = require("node-cron");
 const markCompletedBookings = require("./jobs/markCompletedBookings");
 const revealPastDueReviews = require("./utils/revealPastDueReviews");
-const isSuspicious = require("./utils/suspicionEngine");
+const { isParticipant } = require("./utils/conversationAccess");
 const { connectRedis } = require("./utils/redisClient");
 
 if (process.env.NODE_ENV !== "production") {
@@ -119,17 +117,24 @@ io.on("connection", (socket) => {
 
   socket.join(`user_${socket.user.id}`);
 
-  socket.on("joinConversation", (conversationId) => {
-    socket.join(conversationId);
+  socket.on("joinConversation", async (conversationId) => {
+    try {
+      if (await isParticipant(conversationId, socket.user.id)) socket.join(conversationId);
+    } catch (err) {
+      console.error("joinConversation error:", err.message);
+    }
   });
 
+  // Only into a conversation this socket was allowed to join.
   socket.on("typing", ({ conversationId }) => {
+    if (!socket.rooms.has(conversationId)) return;
     socket.to(conversationId).emit("typing", {
       userId: socket.user.id,
     });
   });
 
   socket.on("stopTyping", ({ conversationId }) => {
+    if (!socket.rooms.has(conversationId)) return;
     socket.to(conversationId).emit("stopTyping", {
       userId: socket.user.id,
     });
@@ -153,27 +158,6 @@ io.on("connection", (socket) => {
 
   socket.on("ticket_typing", ({ ticketId }) => {
     socket.to(`ticket_${ticketId}`).emit("ticket_typing", { userId: socket.user.id });
-  });
-
-  socket.on("sendMessage", async ({ conversationId, text }) => {
-    const flagged = isSuspicious(text);
-
-    const message = new Message({
-      conversation: conversationId,
-      sender: socket.user.id,
-      text,
-      blocked: flagged,
-      blockReason: flagged ? "Suspicious content detected" : null,
-    });
-    await message.save();
-    await message.populate("sender", "name profileImage");
-
-    await Conversation.findByIdAndUpdate(conversationId, {
-      lastMessage: text,
-      lastMessageAt: new Date(),
-    });
-
-    io.to(conversationId).emit("message", message);
   });
 
   socket.on("disconnect", () => {
