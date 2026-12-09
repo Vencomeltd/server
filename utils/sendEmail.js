@@ -92,7 +92,9 @@ const logEmail = async ({ to, subject, text, html, status, errorMessage, categor
 
 // category: "transactional" (default), "reminder" or "broadcast" -- for the
 // admin Communications log filters.
-const sendEmail = async ({ to, subject, text, html, attachments = [], category }) => {
+// logHtml: what the Communications log keeps instead of `html`, for emails
+// carrying something staff must not see (a password reset link or code).
+const sendEmail = async ({ to, subject, text, html, logHtml, attachments = [], category }) => {
   try {
     const msg = {
       to,
@@ -119,10 +121,10 @@ const sendEmail = async ({ to, subject, text, html, attachments = [], category }
     }
 
     await sgMail.send(msg);
-    logEmail({ to, subject, text, html, status: "sent", category });
+    logEmail({ to, subject, text, html: logHtml || html, status: "sent", category });
   } catch (err) {
     console.error("Error sending email:", err.response?.body || err.message);
-    logEmail({ to, subject, text, html, status: "failed", errorMessage: err.message, category });
+    logEmail({ to, subject, text, html: logHtml || html, status: "failed", errorMessage: err.message, category });
     throw err; // bubble up errors (important for APIs)
   }
 };
