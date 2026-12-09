@@ -7,6 +7,7 @@ const { adminAuth, requireAdminRole } = require("../middleware/auth");
 const User = require("../models/User");
 const Conversation = require("../models/Conversation");
 const Message = require("../models/Message");
+const { emailNewMessage } = require("../utils/messageEmail");
 const Booking = require("../models/Booking");
 const Property = require("../models/Property");
 const Draft = require("../models/Draft");
@@ -158,9 +159,10 @@ router.use(["/payments", "/payouts", "/invoices", "/commission"], requireAdminRo
 router.use(["/markets", "/categories", "/broadcast"], requireAdminRole("content"));
 router.use(["/team", "/settings"], requireAdminRole());
 
-// ─── Host and guest messages (read only) ─────────────────────────────────────
-// VenCome staff can read any conversation, for support and safety. Reading
-// changes nothing: no unread flags, no notifications. Each open is logged.
+// ─── Host and guest messages ─────────────────────────────────────────────────
+// VenCome staff can read any conversation, for support and safety, and reply as
+// VenCome. Reading changes nothing: no unread flags, no notifications. Each open
+// and each reply is logged.
 router.use("/conversations", requireAdminRole("support"));
 
 router.get("/conversations", async (req, res) => {
@@ -217,6 +219,35 @@ router.get("/conversations/:id", async (req, res) => {
     res.json({ conversation, messages });
   } catch (err) {
     console.error("Admin conversation error:", err);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+// A staff reply. Both sides see it as "VenCome", never as the host or guest.
+router.post("/conversations/:id/messages", async (req, res) => {
+  try {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid conversation ID" });
+    const text = String(req.body?.text || "").trim();
+    if (!text || text.length > 2000) return res.status(400).json({ error: "Write a message of up to 2000 characters" });
+    const conversation = await Conversation.findById(req.params.id);
+    if (!conversation) return res.status(404).json({ error: "Conversation not found" });
+
+    const created = await Message.create({ conversation: conversation._id, fromVenCome: true, text, sentBy: req.user.id });
+    const message = created.toObject ? created.toObject() : { ...created };
+    delete message.sentBy;
+    await Conversation.findByIdAndUpdate(conversation._id, { lastMessage: `VenCome: ${text}`.slice(0, 100), lastMessageAt: new Date() });
+    console.log(`[Audit] Admin ${req.user.id} replied as VenCome in conversation ${conversation._id}`);
+
+    const io = req.app.get("io");
+    const conversationId = String(conversation._id);
+    io?.to(conversationId).emit("message", message);
+    for (const [recipient, isHost] of [[conversation.host, true], [conversation.guest, false]]) {
+      io?.to(`user_${recipient}`).emit("newMessage", { conversationId, message });
+      emailNewMessage(recipient, text, conversationId, isHost, true);
+    }
+    res.status(201).json({ message });
+  } catch (err) {
+    console.error("Admin reply error:", err);
     res.status(500).json({ error: "Server error" });
   }
 });
