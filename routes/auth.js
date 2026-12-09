@@ -458,6 +458,26 @@ router.post("/google", async (req, res) => {
   }
 });
 
+// A reset link works once, for 30 minutes, and only the newest one sent to an
+// account counts. Only a hash of its token is stored.
+const RESET_LINK_SECONDS = 30 * 60;
+const hashResetToken = (token) => crypto.createHash("sha256").update(String(token)).digest("hex");
+const createResetLink = async (email) => {
+  const token = crypto.randomBytes(32).toString("hex");
+  await redisClient.setEx(`pwdlink:${hashResetToken(token)}`, RESET_LINK_SECONDS, email);
+  await redisClient.setEx(`pwdlinkfor:${email}`, RESET_LINK_SECONDS, hashResetToken(token));
+  // After the "#" so the token never reaches a server or analytics log.
+  return `${process.env.CLIENT_URL || "https://www.vencome.com"}/forgot-password#token=${token}`;
+};
+// The account the link is for, or null. Using it up is atomic: of two requests
+// with the same link only one gets the delete.
+const useResetLink = async (token) => {
+  const hash = hashResetToken(token);
+  const email = await redisClient.get(`pwdlink:${hash}`);
+  if (!email || (await redisClient.get(`pwdlinkfor:${email}`)) !== hash) return null;
+  return (await redisClient.del(`pwdlink:${hash}`)) ? email : null;
+};
+
 // ─── POST /auth/forgot-password ───────────────────────────────────────────────
 router.post("/forgot-password", authLimiter, async (req, res) => {
   const { email } = req.body;
@@ -473,18 +493,20 @@ router.post("/forgot-password", authLimiter, async (req, res) => {
 
     const otp = generateOTP();
     await storeOTP(`pwd:${email.toLowerCase().trim()}`, otp);
+    const link = await createResetLink(email.toLowerCase().trim());
 
     res.json({ message: "If that email exists, an OTP has been sent" });
 
     sendEmail({
       to: email,
-      subject: "Password Reset OTP",
+      subject: "Reset your VenCome password",
       html: emailTemplate(
-        "Password Reset Request",
-        "Use the code below to reset your password:",
+        "Reset your password",
+        `Click the button to choose a new password. The link works once and expires in <strong>30 minutes</strong>.</p><p style="text-align:center;margin:25px 0;"><a href="${link}" style="display:inline-block;padding:14px 28px;background:#305CDE;color:#fff;text-decoration:none;border-radius:10px;font-weight:700;">Reset password</a></p><p>Or enter this code on the page where you asked for it. If you did not ask, ignore this email.`,
         otp
       ),
-    });
+      logHtml: emailTemplate("Reset your password", "A password reset link and code were sent. They are not kept in this log.", null),
+    }).catch(() => {}); // sendEmail has already logged the failure
   } catch (err) {
     console.error("Forgot password error:", err);
     res.status(500).json({ error: "Server error" });
@@ -512,8 +534,8 @@ router.post("/verify-otp", otpLimiter, async (req, res) => {
 
 // ─── POST /auth/reset-password ────────────────────────────────────────────────
 router.post("/reset-password", async (req, res) => {
-  const { resetToken, password, confirmPassword } = req.body;
-  if (!resetToken || !password || !confirmPassword)
+  const { resetToken, linkToken, password, confirmPassword } = req.body;
+  if (!(resetToken || linkToken) || !password || !confirmPassword)
     return res.status(400).json({ error: "All fields are required" });
   if (password !== confirmPassword)
     return res.status(400).json({ error: "Passwords do not match" });
@@ -523,15 +545,23 @@ router.post("/reset-password", async (req, res) => {
       .json({ error: "Password must be at least 8 characters" });
 
   try {
-    const decoded = jwt.verify(resetToken, process.env.JWT_SECRET);
-    if (decoded.purpose !== "reset")
-      return res.status(400).json({ error: "Invalid reset token" });
+    let decoded;
+    if (linkToken) {
+      const email = await useResetLink(linkToken);
+      if (!email) return res.status(400).json({ error: "This reset link has expired or was already used. Please request a new one." });
+      decoded = { email };
+    } else {
+      decoded = jwt.verify(resetToken, process.env.JWT_SECRET);
+      if (decoded.purpose !== "reset")
+        return res.status(400).json({ error: "Invalid reset token" });
+    }
 
     const user = await User.findOne({ email: decoded.email });
     if (!user) return res.status(400).json({ error: "User not found" });
 
     user.password = await bcrypt.hash(password, 12);
     await user.save();
+    await redisClient.del(`pwdlinkfor:${decoded.email}`); // any link still out is dead
 
     res.json({ message: "Password reset successful" });
     sendEmail({
