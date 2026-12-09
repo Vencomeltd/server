@@ -10,6 +10,7 @@ const { adminAuth, requireAdminRole } = require("../middleware/auth");
 const Document = require("../models/Document");
 const DocumentFolder = require("../models/DocumentFolder");
 const storage = require("../utils/documentStorage");
+const { listUploads, KINDS } = require("../utils/uploadsIndex");
 
 const router = express.Router();
 router.use(adminAuth, requireAdminRole());
@@ -37,6 +38,26 @@ const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // The folder itself and everything below it ("" = the whole drive).
 const insideFolder = (folder) => (folder ? { $regex: `^${escapeRegex(folder)}(/|$)` } : { $exists: true });
 const audit = (req, what) => console.log(`[Audit] Admin ${req.user.id} ${what}`);
+
+// GET /uploads?kind=listings&q=studio&page=2 -- files uploaded through the
+// website itself (utils/uploadsIndex.js). View only: nothing here deletes.
+const UPLOADS_PER_PAGE = 60;
+router.get("/uploads", async (req, res) => {
+  try {
+    const all = await listUploads();
+    const q = String(req.query.q || "").trim().toLowerCase().slice(0, 100);
+    const matching = q ? all.filter((f) => `${f.name} ${f.usedFor} ${f.label}`.toLowerCase().includes(q)) : all;
+    const counts = Object.fromEntries(KINDS.map((kind) => [kind, matching.filter((f) => f.kind === kind).length]));
+    const files = KINDS.includes(req.query.kind) ? matching.filter((f) => f.kind === req.query.kind) : matching;
+    const pages = Math.max(1, Math.ceil(files.length / UPLOADS_PER_PAGE));
+    const page = Math.min(pages, Math.max(1, parseInt(req.query.page, 10) || 1));
+    audit(req, "viewed website uploads");
+    res.json({ files: files.slice((page - 1) * UPLOADS_PER_PAGE, page * UPLOADS_PER_PAGE), counts: { all: matching.length, ...counts }, page, pages });
+  } catch (err) {
+    console.error("List uploads error:", err);
+    res.status(500).json({ error: "Server error" });
+  }
+});
 
 // GET /?folder=Contracts -- that folder's subfolders and files.
 // GET /?q=lease -- files anywhere whose name matches.
