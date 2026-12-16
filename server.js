@@ -326,6 +326,7 @@ app.use("/api/chat", chatRoutes);
 app.use("/api/upload", uploadRoutes);
 app.use("/api/hosts", hostRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/memberships", require("./routes/memberships"));
 app.use("/api/payouts", payoutRoutes);
 app.use("/api/wallet", walletRoutes);
 app.use("/api/track-visit", visitorTrackingRoutes);
