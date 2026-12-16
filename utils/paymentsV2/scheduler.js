@@ -15,6 +15,7 @@ const { HOUR_MS, retainedHostSharePence } = require("./amounts");
 const { placeDeposit, releaseHold, captureHold, refundChargedDeposit } = require("./depositHold");
 const notify = require("./notify");
 const { chargeDueLeaseMonths } = require("./lease");
+const { runMembershipBilling } = require("../membershipBilling");
 
 const NO_CLAIM = { $in: ["none", null] };
 
@@ -242,6 +243,7 @@ async function runPaymentsSchedulerOnce(nowOverride) {
     const now = nowOverride || new Date();
     for (const [label, step] of [
       ["lease months", chargeDueLeaseMonths],
+      ["memberships", runMembershipBilling],
       ["place holds", placeDueHolds],
       ["card fixes", expireCardFixes],
       ["release deposits", releaseUnclaimedDeposits],

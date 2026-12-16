@@ -13,6 +13,7 @@ const { PAYMENTS_CONFIG } = require("../config/payments");
 const StripeEvent = require("../models/StripeEvent");
 const { ensureBookingStillHeld, releaseLostBookingPayment } = require("../utils/bookingHold");
 const { handleEvent: handleV2Event } = require("../utils/paymentsV2/bookingPayment");
+const { applyPayment } = require("../utils/membershipBilling");
 const { sendBookingCreatedNotifications } = require("../utils/bookingNotifications");
 
 router.post("/", express.raw({ type: "application/json" }), async (req, res) => {
@@ -31,6 +32,11 @@ router.post("/", express.raw({ type: "application/json" }), async (req, res) => 
     // id, recorded only after a successful run so a failed attempt is retried.
     // Events that aren't v2's fall straight through to the legacy handlers.
     if (await StripeEvent.exists({ eventId: event.id })) return res.json({ received: true, duplicate: true });
+    // Memberships record their own payments; applying one twice is harmless.
+    if (event.type === "payment_intent.succeeded" && event.data.object.metadata?.type === "membership") {
+      await applyPayment(event.data.object);
+      return res.json({ received: true });
+    }
     if (await handleV2Event(event, req.app.get("io"))) {
       await StripeEvent.create({ eventId: event.id, type: event.type }).catch((err) => {
         if (err.code !== 11000) throw err;

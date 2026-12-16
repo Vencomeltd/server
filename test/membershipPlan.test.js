@@ -11,10 +11,12 @@ const stub = (relPath, exports) => {
   const resolved = require.resolve(path.join(__dirname, relPath));
   require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports };
 };
-stub("../middleware/auth", (req, _res, next) => {
+const auth = (req, _res, next) => {
   req.user = { id: HOST };
   next();
-});
+};
+auth.blockDuringImpersonation = (_req, _res, next) => next();
+stub("../middleware/auth", auth);
 
 const Property = require("../models/Property");
 const MembershipPlan = require("../models/MembershipPlan");
