@@ -33,6 +33,8 @@ const ago = (minutes) => new Date(Date.now() - minutes * MIN);
 let others = [];
 let lastFind;
 const updates = [];
+// No member has picked a day in these tests.
+require("../models/MembershipDay").find = () => ({ select: async () => [] });
 Booking.find = (query) => {
   // cancelUnpaidBookings looks the booking itself up by id; anything else
   // is the occupancy check.
