@@ -7,6 +7,8 @@
 // run cannot charge or pay twice.
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 const Membership = require("../models/Membership");
+const MembershipDay = require("../models/MembershipDay");
+const { londonDate } = require("./londonDay");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const sendEmail = require("./sendEmail");
@@ -115,12 +117,17 @@ async function applyPayment(pi) {
   return true;
 }
 
+// Gives back picked days from `from` onwards; days already had stay on record.
+const releaseDays = (membershipId, from) =>
+  MembershipDay.deleteMany({ membership: membershipId, date: { $gte: londonDate(from) } });
+
 async function endMembership(membership, reason, now = new Date()) {
   const result = await Membership.updateOne(
     { _id: membership._id, status: { $ne: "ended" } },
     { $set: { status: "ended", endedAt: now, endReason: reason } }
   );
   if (!result.modifiedCount) return;
+  await releaseDays(membership._id, now);
   const name = await spaceName(membership.property);
   const why = reason === "payment_failed" ? " because we couldn't take the monthly payment" : "";
   await tell(membership.guest, "Your membership has ended", [`Your membership of <strong>${name}</strong> has ended${why}.`]);
@@ -297,4 +304,4 @@ async function runMembershipBilling(now = new Date()) {
   await returnDeposits(now);
 }
 
-module.exports = { addMonths, periodDates, endDateFor, applyPayment, chargePeriod, endMembership, runMembershipBilling, PENDING_MINUTES };
+module.exports = { addMonths, periodDates, endDateFor, releaseDays, applyPayment, chargePeriod, endMembership, runMembershipBilling, PENDING_MINUTES };

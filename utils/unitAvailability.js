@@ -4,6 +4,8 @@
 // (excluding fully-booked listings from search results), so the "which
 // units are taken for this date range" algorithm lives in exactly one place.
 const Booking = require("../models/Booking");
+const MembershipDay = require("../models/MembershipDay");
+const { londonDate } = require("./londonDay");
 
 // [start1, end1) overlaps [start2, end2) -- same convention already used
 // throughout routes/bookings.js.
@@ -86,6 +88,13 @@ async function getUnitOccupancy(property, checkIn, checkOut, { excludeBookingId 
       takenUnits.add(block.unitIndex);
     }
   }
+
+  // Days members have picked close their unit for the whole day.
+  const memberDays = await MembershipDay.find({
+    property: property._id,
+    date: { $gte: londonDate(checkIn), $lte: londonDate(new Date(Math.max(+checkIn, checkOut - 1))) },
+  }).select("unitIndex");
+  memberDays.forEach((day) => takenUnits.add(day.unitIndex));
 
   return { blockedAll, takenUnits };
 }

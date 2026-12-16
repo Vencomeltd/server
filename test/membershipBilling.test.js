@@ -67,6 +67,10 @@ const Membership = require("../models/Membership");
 const MembershipPlan = require("../models/MembershipPlan");
 const Property = require("../models/Property");
 const User = require("../models/User");
+const Booking = require("../models/Booking");
+const MembershipDay = require("../models/MembershipDay");
+const { londonDate, nextDate, dayRange } = require("../utils/londonDay");
+const { getUnitOccupancy } = require("../utils/unitAvailability");
 
 const chain = (value) => {
   const query = {
@@ -96,6 +100,26 @@ const plan = new MembershipPlan({
   depositPence: 5000,
 });
 MembershipPlan.findOne = () => chain(plan);
+
+// Picked days, with the same two unique rules as the real collection.
+let pickedDays = [];
+const asText = (filter) =>
+  Object.fromEntries(Object.entries(filter).map(([k, v]) => [k, v instanceof mongoose.Types.ObjectId ? String(v) : v]));
+MembershipDay.find = (filter) => chain(pickedDays.filter(sift(asText(filter))));
+MembershipDay.create = async (day) => {
+  const doc = asText(day);
+  const clash = pickedDays.some(
+    (d) => d.date === doc.date && ((d.property === doc.property && d.unitIndex === doc.unitIndex) || d.membership === doc.membership)
+  );
+  if (clash) throw Object.assign(new Error("duplicate"), { code: 11000 });
+  pickedDays.push(doc);
+};
+MembershipDay.deleteMany = async (filter) => {
+  const gone = sift(asText(filter));
+  pickedDays = pickedDays.filter((d) => !gone(d));
+};
+let bookings = [];
+Booking.find = (filter) => chain(bookings.filter((b) => b.checkIn < filter.checkIn.$lt && b.checkOut > filter.checkOut.$gt));
 
 // An in-memory collection: sift matches the queries, and the few update
 // operators the code uses are applied by hand.
@@ -159,6 +183,9 @@ const days = (date, n) => new Date(new Date(date).getTime() + n * DAY);
 const only = () => store[0];
 const reset = () => {
   store = [];
+  pickedDays = [];
+  bookings = [];
+  listing.blockedDates = [];
   emails.length = 0;
   decline = false;
   currentUser = GUEST;
@@ -294,4 +321,111 @@ test("a join that is never paid is dropped and frees the place", async () => {
   assert.equal(only().endReason, "not_paid");
   assert.equal(intents.get(only().periods[0].paymentIntentId).status, "canceled");
   assert.equal(stripeLog.refunds.length, 0);
+});
+
+// ── Picking days ─────────────────────────────────────────────────────────────
+// The nth future date (from tomorrow) falling on one of the plan's weekdays.
+const openDate = (n) => {
+  let key = londonDate(new Date());
+  for (let found = 0; found < n; ) {
+    key = nextDate(key);
+    if ([1, 2, 3].includes(new Date(`${key}T00:00:00Z`).getUTCDay())) found += 1;
+  }
+  return key;
+};
+const member = async () => {
+  reset();
+  await join();
+  await pay();
+};
+const pick = (date) => call("PUT", `/${only()._id}/days/${date}`);
+const unitTaken = async (from, to) => (await getUnitOccupancy(listing, from, to)).takenUnits.size;
+
+test("a UK day runs midnight to midnight, in summer time too", () => {
+  assert.equal(dayRange("2027-07-05").start.toISOString(), "2027-07-04T23:00:00.000Z");
+  assert.equal(dayRange("2027-01-05").start.toISOString(), "2027-01-05T00:00:00.000Z");
+  assert.equal(londonDate("2027-07-04T23:30:00Z"), "2027-07-05");
+});
+
+test("a picked day closes that day, and only that day, to normal booking", async () => {
+  await member();
+  const day = "2027-07-05";
+  pickedDays.push({ property: LISTING, membership: "x", date: day, unitIndex: 1 });
+  const { start, end } = dayRange(day);
+  assert.equal(await unitTaken(start, end), 1);
+  assert.equal(await unitTaken(new Date(+start + 3600000), new Date(+start + 7200000)), 1);
+  assert.equal(await unitTaken(dayRange("2027-07-04").start, start), 0);
+  assert.equal(await unitTaken(end, dayRange("2027-07-06").end), 0);
+});
+
+test("members pick allowed weekdays, up to their days for the month", async () => {
+  await member();
+  only().terms.daysPerMonth = 2;
+  assert.equal((await pick(openDate(1))).status, 200);
+  assert.equal((await pick(openDate(1))).status, 200); // again changes nothing
+  assert.equal((await pick(openDate(2))).status, 200);
+  assert.match((await pick(openDate(3))).body.error, /all 2 days/);
+  assert.equal(pickedDays.length, 2);
+  let sunday = londonDate(new Date());
+  do sunday = nextDate(sunday);
+  while (new Date(`${sunday}T00:00:00Z`).getUTCDay() !== 0);
+  assert.equal((await pick(sunday)).status, 400);
+  assert.equal((await pick("2020-01-06")).status, 400);
+  assert.equal((await pick("nonsense")).status, 400);
+});
+
+test("a day already booked, blocked or picked by someone else is refused", async () => {
+  await member();
+  const [booked, blocked, shared] = [openDate(1), openDate(2), openDate(3)];
+  const { start } = dayRange(booked);
+  bookings.push({ checkIn: new Date(+start + 36000000), checkOut: new Date(+start + 39600000), unitIndex: 1 });
+  listing.blockedDates.push({ start: new Date(blocked), end: new Date(blocked), reason: "maintenance" });
+  pickedDays.push({ property: LISTING, membership: "someone-else", date: shared, unitIndex: 1 });
+  for (const date of [booked, blocked, shared]) assert.equal((await pick(date)).status, 409, date);
+
+  const res = await call("GET", `/${only()._id}/days`);
+  const states = Object.fromEntries(res.body.periods.flatMap((p) => p.days).map((d) => [d.date, d.state]));
+  assert.equal(states[booked], "taken");
+  assert.equal(states[blocked], "taken");
+  assert.equal(states[shared], "taken");
+  assert.equal(states[openDate(4)], "open");
+});
+
+test("future days can be changed; today's cannot", async () => {
+  await member();
+  await pick(openDate(1));
+  assert.equal((await call("DELETE", `/${only()._id}/days/${londonDate(new Date())}`)).status, 400);
+  assert.equal((await call("DELETE", `/${only()._id}/days/${openDate(1)}`)).status, 200);
+  assert.equal(pickedDays.length, 0);
+});
+
+test("days after the membership stops are given back", async () => {
+  await member();
+  const next = openDate(16); // about five weeks out: the following month
+  assert.equal((await pick(openDate(1))).status, 200);
+  assert.equal((await pick(next)).status, 200);
+  await call("POST", `/${only()._id}/cancel`);
+  assert.deepEqual(pickedDays.map((d) => d.date), [openDate(1)]);
+  assert.equal((await pick(next)).status, 400);
+  await billing.endMembership({ _id: only()._id, property: LISTING, guest: GUEST, host: HOST }, "admin");
+  assert.equal(pickedDays.length, 0);
+});
+
+test("a failed payment stops new picks", async () => {
+  await member();
+  only().periods.push({ index: 2, start: new Date(), end: new Date(), status: "failed" });
+  assert.match((await pick(openDate(1))).body.error, /payment/);
+});
+
+test("two joins at once cannot both take the last place", async () => {
+  reset();
+  await join();
+  const count = Membership.countDocuments;
+  let calls = 0;
+  Membership.countDocuments = async (filter) => (calls++ === 0 ? 0 : count(filter));
+  currentUser = id().toString();
+  const res = await join();
+  Membership.countDocuments = count;
+  assert.equal(res.status, 409);
+  assert.equal(store.filter((m) => m.status === "pending").length, 1);
 });

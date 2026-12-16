@@ -8,7 +8,8 @@ const User = require("../models/User");
 const auth = require("../middleware/auth");
 const { blockDuringImpersonation } = require("../middleware/auth");
 const { parsePlan, planView } = require("../utils/membershipPlan");
-const { applyPayment, endDateFor, PENDING_MINUTES } = require("../utils/membershipBilling");
+const { applyPayment, endDateFor, releaseDays, PENDING_MINUTES } = require("../utils/membershipBilling");
+const { listDays, pickDay, removeDay } = require("../utils/membershipDays");
 const { getOrCreateCustomer } = require("../utils/paymentsV2/depositHold");
 const { resolveCommissionRate } = require("../utils/commission");
 const { listingName } = require("../utils/listingName");
@@ -95,10 +96,12 @@ async function joinable(propertyId) {
   return { plan, listing };
 }
 
-// Places held: members, plus joins started in the last hour.
-const placesTaken = (propertyId, exceptGuest) =>
+// Places held: members, plus joins started in the last hour. `before` counts
+// only those that got in ahead of that membership.
+const placesTaken = (propertyId, exceptGuest, before) =>
   Membership.countDocuments({
     property: propertyId,
+    ...(before && { _id: { $lt: before } }),
     ...(exceptGuest && { guest: { $ne: exceptGuest } }),
     $or: [
       { status: "active" },
@@ -203,6 +206,12 @@ router.post("/join/:propertyId", auth, blockDuringImpersonation, async (req, res
     );
     membership.periods[0].paymentIntentId = pi.id;
     await membership.save();
+    // Two people joining at once could both have passed the check above.
+    if ((await placesTaken(listing._id, req.user.id, membership._id)) >= plan.places) {
+      await stripe.paymentIntents.cancel(pi.id);
+      await Membership.updateOne({ _id: membership._id }, { $set: { status: "ended", endedAt: new Date(), endReason: "not_paid" } });
+      return res.status(409).json({ error: "This membership is full." });
+    }
     res.json({ success: true, membershipId: membership._id, clientSecret: pi.client_secret, amount: pounds(amount) });
   } catch (err) {
     console.error("Membership join error:", err.message);
@@ -269,6 +278,7 @@ router.post("/:id/cancel", auth, blockDuringImpersonation, async (req, res) => {
       membership.cancelRequestedAt = new Date();
       membership.endsAt = endDateFor(membership);
       await membership.save();
+      await releaseDays(membership._id, membership.endsAt);
     }
     res.json({ success: true, endsAt: membership.endsAt });
   } catch (err) {
@@ -276,6 +286,36 @@ router.post("/:id/cancel", auth, blockDuringImpersonation, async (req, res) => {
     res.status(500).json({ error: "Could not cancel the membership." });
   }
 });
+
+// ── Picking days ───────────────────────────────────────────────────────────
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+router.get("/:id/days", auth, async (req, res) => {
+  try {
+    const membership = await ownMembership(req);
+    if (!membership) return res.status(404).json({ error: "Membership not found" });
+    res.json({ success: true, ...(await listDays(membership)) });
+  } catch (err) {
+    console.error("Membership days error:", err.message);
+    res.status(500).json({ error: "Could not load your days." });
+  }
+});
+
+const changeDay = (change) => async (req, res) => {
+  try {
+    const membership = await ownMembership(req);
+    if (!membership) return res.status(404).json({ error: "Membership not found" });
+    if (!DAY_KEY.test(req.params.date)) return res.status(400).json({ error: "That day can't be picked." });
+    const result = await change(membership, req.params.date);
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ success: true });
+  } catch (err) {
+    console.error("Membership day error:", err.message);
+    res.status(500).json({ error: "Could not save that day." });
+  }
+};
+router.put("/:id/days/:date", auth, blockDuringImpersonation, changeDay(pickDay));
+router.delete("/:id/days/:date", auth, blockDuringImpersonation, changeDay(removeDay));
 
 // Pay a failed month with another card, which is then used from here on.
 router.post("/:id/card", auth, blockDuringImpersonation, async (req, res) => {
