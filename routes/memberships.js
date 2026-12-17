@@ -10,6 +10,8 @@ const { blockDuringImpersonation } = require("../middleware/auth");
 const { parsePlan, planView } = require("../utils/membershipPlan");
 const { applyPayment, endDateFor, releaseDays, PENDING_MINUTES } = require("../utils/membershipBilling");
 const { listDays, pickDay, removeDay } = require("../utils/membershipDays");
+const MembershipDay = require("../models/MembershipDay");
+const { londonDate } = require("../utils/londonDay");
 const { getOrCreateCustomer } = require("../utils/paymentsV2/depositHold");
 const { resolveCommissionRate } = require("../utils/commission");
 const { listingName } = require("../utils/listingName");
@@ -46,6 +48,45 @@ router.get("/listings", auth, async (req, res) => {
   } catch (err) {
     console.error("Membership listings error:", err.message);
     res.status(500).json({ error: "Could not load your memberships." });
+  }
+});
+
+// The host's members and the days each has picked ahead. Names only: a host
+// doesn't get a member's email address from this.
+router.get("/host/members", auth, async (req, res) => {
+  try {
+    const members = await Membership.find({ host: req.user.id, status: "active" })
+      .populate("guest", "firstName lastName displayName")
+      .populate("property", "title parentBuildingTitle listingType")
+      .sort({ startDate: 1 })
+      .lean();
+    const days = await MembershipDay.find({
+      membership: { $in: members.map((m) => m._id) },
+      date: { $gte: londonDate(new Date()) },
+    })
+      .sort({ date: 1 })
+      .lean();
+    const daysOf = (membership) => days.filter((d) => String(d.membership) === String(membership._id)).map((d) => d.date);
+    const paidTo = (membership) =>
+      membership.periods.filter((p) => p.status === "paid").reduce((latest, p) => (!latest || p.end > latest ? p.end : latest), null);
+
+    res.json({
+      success: true,
+      members: members.map((m) => ({
+        id: String(m._id),
+        listing: listingName(m.property) || "Listing",
+        name: m.guest?.displayName || [m.guest?.firstName, m.guest?.lastName].filter(Boolean).join(" ") || "Member",
+        since: m.startDate,
+        paidUntil: paidTo(m),
+        endsAt: m.endsAt || null,
+        daysPerMonth: m.terms.daysPerMonth,
+        weekdays: m.terms.weekdays,
+        days: daysOf(m),
+      })),
+    });
+  } catch (err) {
+    console.error("Host members error:", err.message);
+    res.status(500).json({ error: "Could not load your members." });
   }
 });
 

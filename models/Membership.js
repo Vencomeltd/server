@@ -21,6 +21,14 @@ const periodSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// What VenCome staff did to a membership, kept on it.
+const auditSchema = new mongoose.Schema({
+  by: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+  action: String,
+  note: String,
+  at: { type: Date, default: Date.now },
+});
+
 const membershipSchema = new mongoose.Schema(
   {
     property: { type: mongoose.Schema.Types.ObjectId, ref: "Property", required: true, index: true },
@@ -51,6 +59,7 @@ const membershipSchema = new mongoose.Schema(
     endedAt: Date,
     endReason: { type: String, enum: ["cancelled", "payment_failed", "not_paid", "admin"] },
     periods: [periodSchema],
+    audit: [auditSchema],
   },
   { timestamps: true }
 );

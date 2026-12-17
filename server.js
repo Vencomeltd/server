@@ -336,6 +336,7 @@ app.use("/api/verification", verificationRoutes);
 app.use("/api/drafts", draftRoutes);
 app.use("/api/admin/claims", require("./routes/adminClaims"));
 app.use("/api/admin/leases", require("./routes/adminLeases"));
+app.use("/api/admin/memberships", require("./routes/adminMemberships"));
 app.use("/api/site-content", require("./routes/siteContent").publicRouter);
 app.use("/api/admin/site-content", require("./routes/siteContent").adminRouter);
 app.use("/api/admin/documents", require("./routes/adminDocuments"));
