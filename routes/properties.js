@@ -13,6 +13,7 @@ const uploadToR2 = require("../utils/uploadService");
 const { deleteFromR2 } = require("../utils/uploadService");
 const validatePricing = require("../middleware/validatePricing");
 const User = require("../models/User");
+const { memberDaysUnderNewBlocks } = require("../utils/memberDayConflicts");
 const Report = require("../models/Report");
 const Draft = require("../models/Draft");
 const makeUserHost = require("../utils/stripeConnect");
@@ -2100,6 +2101,7 @@ const updateListingHandler = async (req, res) => {
     if (availability) property.availability = availability;
     if (deposit) property.deposit = { enabled: !!deposit.enabled, amount: deposit.enabled ? Number(deposit.amount) || 0 : 0 };
     if (depositPolicy) property.depositPolicy = normaliseDepositPolicy(depositPolicy);
+    const blocksBefore = (property.blockedDates || []).map((b) => (b.toObject ? b.toObject() : b));
     if (blockedDates) {
       // Preserve bookingId/externalEventId/unitIndex -- dropping them here
       // (as this used to) breaks the auto-unblock on decline/cancel, the
@@ -2169,8 +2171,10 @@ const updateListingHandler = async (req, res) => {
     // A room comes back as it is read: with its building's photos if it has none.
     const parent = isUnit ? await Property.findById(property.parentBuilding) : null;
     const returned = parent ? roomPayload(updatedProperty, parent) : updatedProperty;
+    const memberDays = blockedDates ? await memberDaysUnderNewBlocks(property._id, blocksBefore, property.blockedDates) : [];
     res.json({
       success: true,
+      ...(memberDays.length && { memberDays }),
       message: "Property updated successfully",
       property: returned,
       ...(isUnit && { unit: returned }),
@@ -2252,6 +2256,7 @@ router.patch("/:id/availability", auth, async (req, res) => {
     }
 
     const { blockedDates, availability, bookingSettings } = req.body;
+    const blocksBefore = (property.blockedDates || []).map((b) => (b.toObject ? b.toObject() : b));
 
     if (blockedDates !== undefined) {
       if (!Array.isArray(blockedDates)) {
@@ -2282,8 +2287,10 @@ router.patch("/:id/availability", auth, async (req, res) => {
     await client.del(`property:${req.params.id}`);
     if (property.slug) await client.del(`property:${property.slug}`);
 
+    const memberDays = blockedDates !== undefined ? await memberDaysUnderNewBlocks(property._id, blocksBefore, property.blockedDates) : [];
     res.json({
       success: true,
+      ...(memberDays.length && { memberDays }),
       message: "Availability updated successfully",
       blockedDates: property.blockedDates,
       availability: property.availability,

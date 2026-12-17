@@ -91,7 +91,7 @@ Property.prototype.deleteOne = async function deleteOne() { store.delete(String(
 const Booking = require("../models/Booking");
 const bookingsSaved = [];
 // No member has picked a day in these tests.
-require("../models/MembershipDay").find = () => ({ select: async () => [] });
+require("../models/MembershipDay").find = () => ({ select: async () => [], lean: async () => [] });
 Booking.find = () => query(() => []);
 Booking.updateMany = async () => {};
 Booking.prototype.save = async function save() { bookingsSaved.push(this); return this; };
