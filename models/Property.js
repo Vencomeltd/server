@@ -104,6 +104,12 @@ const propertySchema = new mongoose.Schema(
       weekly: { type: Number, default: 0 },
       monthly: { type: Number, default: 0 },
       annual: { type: Number, default: 0 },
+      // Optional half-day price and its two UK-time slots ("HH:MM"), offered
+      // alongside the daily price.
+      halfDay: { type: Number, default: 0 },
+      halfDayHours: {
+        amStart: String, amEnd: String, pmStart: String, pmEnd: String,
+      },
       // Office-style lease: the monthly price, but booked for at least this
       // many months and paid month by month (routes/bookings.js POST /lease).
       // Unset = no minimum, monthly bookings are paid upfront as before.
@@ -113,6 +119,7 @@ const propertySchema = new mongoose.Schema(
         daily: { type: unitTaxSchema, default: undefined },
         weekly: { type: unitTaxSchema, default: undefined },
         monthly: { type: unitTaxSchema, default: undefined },
+        halfDay: { type: unitTaxSchema, default: undefined },
       },
       discounts: {
         newListing: { type: Boolean, default: false },

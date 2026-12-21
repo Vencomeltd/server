@@ -281,6 +281,7 @@ async function createBooking({
   // otherwise fall back to auto-detection
   const effectivePricingType = (() => {
     if (pricingUnit === "hour") return "HOURLY";
+    if (pricingUnit === "halfday") return "HALFDAY";
     if (pricingUnit === "day") return "DAILY";
     if (pricingUnit === "week") return "WEEKLY";
     if (pricingUnit === "month") return "MONTHLY";
@@ -368,6 +369,23 @@ async function createBooking({
       totalPrice = hourlyResult.totalPrice;
       priceBreakdown = hourlyResult.breakdown;
     }
+
+  } else if (effectivePricingType === "HALFDAY") {
+    const halfDayPrice = Number(property.pricing.halfDay) || 0;
+    if (halfDayPrice <= 0 || dailyPrice <= 0) {
+      return res.status(400).json({ error: "This space does not offer half-day bookings" });
+    }
+    const minutes = (time) => Number(time?.slice(0, 2)) * 60 + Number(time?.slice(3));
+    const hours = property.pricing.halfDayHours || {};
+    const isSlot = ukDay(checkInDate) === ukDay(checkOutDate) && [
+      [hours.amStart, hours.amEnd],
+      [hours.pmStart, hours.pmEnd],
+    ].some(([start, end]) => ukMinutes(checkInDate) === minutes(start) && ukMinutes(checkOutDate) === minutes(end) && minutes(start) < minutes(end));
+    if (!isSlot) {
+      return res.status(400).json({ error: "Please choose the morning or the afternoon half day" });
+    }
+    totalUnits = 1;
+    totalPrice = halfDayPrice;
 
   } else if (effectivePricingType === "DAILY") {
     if (dailyPrice <= 0) {
@@ -541,6 +559,7 @@ async function createBooking({
     pricingUnit: pricingUnit || (
       {
         HOURLY: "hour",
+        HALFDAY: "halfday",
         DAILY: "day",
         WEEKLY: "week",
         MONTHLY: "month",
