@@ -2105,7 +2105,7 @@ const updateListingHandler = async (req, res) => {
         // ignore malformed discounts payload rather than failing the whole update
       }
     }
-    if (bookingSettings) property.bookingSettings = bookingSettings;
+    if (bookingSettings) property.bookingSettings = { ...property.toObject?.().bookingSettings, ...bookingSettings };
     if (category) property.category = category;
     if (categories) {
       property.categories = categories;
@@ -2117,7 +2117,7 @@ const updateListingHandler = async (req, res) => {
     }
     if (minBookingHours !== undefined) property.minBookingHours = minBookingHours;
     // FIX: availability and blockedDates were missing from PUT
-    if (availability) property.availability = availability;
+    if (availability) property.availability = { ...property.toObject?.().availability, ...availability };
     if (deposit) property.deposit = { enabled: !!deposit.enabled, amount: deposit.enabled ? Number(deposit.amount) || 0 : 0 };
     if (depositPolicy) property.depositPolicy = normaliseDepositPolicy(depositPolicy);
     if (blockedDates) {
