@@ -242,7 +242,7 @@ test("unit input is validated", async () => {
     "negative size": { unitDetails: { sizeSqFt: -5 } },
     "fractional capacity": { unitDetails: { capacity: 2.5 } },
     "21 features": { unitDetails: { features: Array.from({ length: 21 }, (_, i) => `f${i}`) } },
-    "long feature": { unitDetails: { features: ["x".repeat(61)] } },
+    "long feature": { unitDetails: { features: ["x".repeat(201)] } },
     "non-string feature": { unitDetails: { features: [42] } },
     "bad status": { unitDetails: { availability: { status: "maybe" } } },
     "available_from without date": { unitDetails: { availability: { status: "available_from" } } },
@@ -712,6 +712,28 @@ test("a room is hidden while it or its building is unpublished, except to its ow
   assert.equal((await call("GET", "/properties/closed/rooms/r", { token: HOST })).status, 200);
 });
 
+test("a room can be unpublished and published again by its owner or an admin; only they see it while hidden", async () => {
+  const building = seed();
+  const room = seedUnit(building);
+  seedUnit(building);
+  const status = (user, isActive) => call("PATCH", `/properties/${room._id}/status`, { user, body: { isActive } });
+
+  assert.equal((await status(OTHER_HOST, false)).status, 403);
+  assert.equal((await status(HOST, false)).status, 200);
+  for (const token of [undefined, OTHER_HOST]) {
+    const res = await call("GET", `/properties/${building._id}`, { token });
+    assert.equal(res.body.property.units.length, 1);
+    assert.equal(res.body.property.hiddenUnits, undefined);
+  }
+  // Read twice: the second reply comes from the cache and must still carry them.
+  for (let i = 0; i < 2; i += 1) {
+    const res = await call("GET", `/properties/${building._id}`, { token: HOST });
+    assert.deepEqual(res.body.property.hiddenUnits.map((u) => u._id), [String(room._id)]);
+  }
+  assert.equal((await status(ADMIN, true)).status, 200);
+  assert.equal((await call("GET", `/properties/${building._id}`)).body.property.units.length, 2);
+});
+
 // ── A building shows only with an active room ───────────────────────────
 test("a building with no active room is hidden from the public everywhere, but not from its owner or admins", async () => {
   const empty = seed({ title: "Empty Tower" });
@@ -862,7 +884,7 @@ test("import: every validation rule rejects the row and names the problem", asyn
     "negative size": [{ sizeSqFt: -1 }, /sizeSqFt/],
     "fractional capacity": [{ capacity: 2.5 }, /capacity must be a positive whole number/],
     "21 features": [{ features: Array.from({ length: 21 }, (_, i) => `f${i}`) }, /at most 20 items/],
-    "long feature": [{ features: ["x".repeat(61)] }, /at most 60 characters/],
+    "long feature": [{ features: ["x".repeat(201)] }, /at most 200 characters/],
     "bad status": [{ status: "maybe" }, /status must be one of/],
     "available_from without date": [{ status: "available_from" }, /availableFrom must be a date as YYYY-MM-DD/],
     "available_from bad date": [{ status: "available_from", availableFrom: "2027-02-31" }, /availableFrom must be a date/],

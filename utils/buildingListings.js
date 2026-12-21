@@ -118,6 +118,15 @@ async function buildingUnitsDetail(building) {
   };
 }
 
+// A building's unpublished rooms. Only ever sent to its owner and admins.
+async function hiddenRooms(buildingId) {
+  const rooms = await Property.find({ parentBuilding: buildingId, listingType: "unit", isActive: false })
+    .select("title pricing unitDetails createdAt")
+    .sort({ createdAt: 1 })
+    .lean();
+  return rooms.map((u) => ({ _id: u._id, title: u.title, pricing: u.pricing, unitDetails: u.unitDetails, quote: unitQuote(u) }));
+}
+
 // The Mongo filter for every PUBLIC list, search, map, sitemap and count: no
 // rooms, and no building until it has at least one active room. Spread it in
 // where NOT_UNIT was (owners' and admin lists keep using NOT_UNIT).
@@ -167,7 +176,7 @@ function cleanUnitDetails(input) {
 
   if (!isBlank(input.features)) {
     if (!Array.isArray(input.features) || input.features.length > 20) return { error: "features must be a list of at most 20 items" };
-    if (input.features.some((f) => typeof f !== "string" || f.trim().length > 60)) return { error: "each feature must be text of at most 60 characters" };
+    if (input.features.some((f) => typeof f !== "string" || f.trim().length > 200)) return { error: "each feature must be text of at most 200 characters" };
     out.features = input.features.map((f) => f.trim()).filter(Boolean);
   }
 
@@ -189,6 +198,7 @@ module.exports = {
   MAX_UNITS_PER_BUILDING,
   unitQuote,
   summariseUnits,
+  hiddenRooms,
   attachBuildingStats,
   buildingUnitsDetail,
   cleanUnitDetails,
