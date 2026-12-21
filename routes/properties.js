@@ -52,7 +52,7 @@ const router = express.Router();
 // pricing.vat from the listing form: every figure is recomputed here (never
 // the browser's maths), and pricing[unit] becomes the core price ex VAT --
 // what every booking and commission calculation reads. See utils/vatPricing.js.
-const VAT_UNITS = ["hourly", "daily", "weekly", "monthly"];
+const VAT_UNITS = ["hourly", "halfDay", "daily", "weekly", "monthly"];
 function applyVatSettings(pricing, existingVat) {
   if (!pricing) return pricing;
   if (!pricing.vat) {
