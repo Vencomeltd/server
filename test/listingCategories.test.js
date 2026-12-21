@@ -73,3 +73,38 @@ test("rejects empty, malformed and unknown categories", async () => {
     assert.deepEqual(doc.categories, [FIRST]);
   }
 });
+
+// Listings made before multiple categories have only `category`, with empty
+// category and subcategory lists. Uses the real model so its rules apply.
+test("an older listing takes more categories and several subcategories", async () => {
+  const doc = new Property({
+    title: "Synthetic studio", description: "Synthetic", host: "64b0000000000000000000a2", slug: "synthetic-studio",
+    category: FIRST, location: { address: "1 Synthetic Street", city: "Testville", country: "United Kingdom" },
+    coordinates: { latitude: 51.5, longitude: -0.1 }, pricing: { hourly: 75 },
+  });
+  doc.save = async () => { await doc.validate(); return doc; };
+  Property.findById = async () => doc;
+  await ready;
+  const put = (body) => fetch(`http://127.0.0.1:${server.address().port}/properties/${doc._id}`, {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+
+  let res = await put({
+    categories: JSON.stringify([FIRST, SECOND]),
+    subcategories: JSON.stringify(["Photography Studio", " YouTube/Video Studio ", "Photography Studio", ""]),
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(doc.categories.map(String), [FIRST, SECOND]);
+  assert.deepEqual([...doc.subcategories], ["Photography Studio", "YouTube/Video Studio"]);
+  assert.equal(doc.subcategory, "Photography Studio");
+
+  res = await put({ title: "Renamed" });
+  assert.deepEqual([...doc.subcategories], ["Photography Studio", "YouTube/Video Studio"]);
+
+  res = await put({ subcategories: "[]" });
+  assert.deepEqual([...doc.subcategories], []);
+  assert.equal(doc.subcategory, "");
+
+  res = await put({ subcategories: "not json" });
+  assert.equal(res.status, 400);
+});
