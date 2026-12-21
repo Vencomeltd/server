@@ -41,7 +41,7 @@ const propertySchema = new mongoose.Schema(
     location: {
       address: { type: String, required: true },
       city: { type: String, required: true },
-      country: { type: String, required: true },
+      country: { type: String, required: true, set: require("../utils/cleanCountry").cleanCountry },
       // Optional, host-fillable -- powers the /:subcategorySlug/:locationSlug
       // service+location landing pages. Left blank on existing listings
       // (no reliable way to infer it from address/city text), so those
