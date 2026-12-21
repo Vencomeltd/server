@@ -2009,6 +2009,22 @@ const updateListingHandler = async (req, res) => {
       }
     }
 
+    // Every subcategory the listing sits under; the first is also kept in
+    // `subcategory`, as when the listing is created.
+    let subcategories;
+    if (!isUnit && req.body.subcategories !== undefined) {
+      try {
+        subcategories = typeof req.body.subcategories === "string" ? JSON.parse(req.body.subcategories) : req.body.subcategories;
+      } catch {
+        subcategories = null;
+      }
+      if (!Array.isArray(subcategories) || !subcategories.every((name) => typeof name === "string")) {
+        cleanupTempFiles([...(req.files?.images || []), ...(req.files?.cqcDocuments || [])]);
+        return res.status(400).json({ error: "Invalid subcategories" });
+      }
+      subcategories = [...new Set(subcategories.map((name) => name.trim()).filter(Boolean))];
+    }
+
     if (req.files?.images?.length > 0) {
       if (isUnit &&property.images.length + req.files.images.length > MAX_ROOM_PHOTOS) {
         cleanupTempFiles(req.files.images);
@@ -2040,6 +2056,10 @@ const updateListingHandler = async (req, res) => {
     }
     if (location) property.location = location;
     if (req.body.subcategory !== undefined && !isUnit) property.subcategory = req.body.subcategory;
+    if (subcategories) {
+      property.subcategories = subcategories;
+      property.subcategory = subcategories[0] || "";
+    }
     if (coordinates) property.coordinates = coordinates;
 
     // Same fallback as create -- if the property still has no real
