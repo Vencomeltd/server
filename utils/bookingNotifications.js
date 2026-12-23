@@ -102,7 +102,7 @@ function dateRows(bookings) {
 function breakdownRows(bookings) {
   const parts = bookings.map((b) => b.pricingBreakdown).filter((bd) => bd?.totalPence);
   const sum = (field) => parts.reduce((acc, bd) => acc + (bd[field] || 0), 0);
-  if (!parts.length || (!sum("utilitiesPence") && !sum("vatPence"))) return "";
+  if (!parts.length || (!sum("utilitiesPence") && !sum("vatPence") && !sum("extrasPence"))) return "";
   const money = (pence) => `£${(pence / 100).toFixed(2)}`;
   const row = (label, pence) => `
                   <tr>
@@ -112,7 +112,8 @@ function breakdownRows(bookings) {
   return [
     row("Core price", sum("corePence")),
     sum("utilitiesPence") ? row("Utilities", sum("utilitiesPence")) : "",
-    sum("vatPence") ? row(`VAT at ${parts[0].vatRatePct}%`, sum("vatPence")) : "",
+    sum("extrasPence") ? row("Add-ons", sum("extrasPence")) : "",
+    sum("vatPence") ? row(sum("extrasVatPence") ? "VAT" : `VAT at ${parts[0].vatRatePct}%`, sum("vatPence")) : "",
   ].join("");
 }
 
