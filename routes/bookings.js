@@ -25,7 +25,7 @@ const { cancelUnpaidBookings } = require("../utils/bookingHold");
 const { sendSeriesDecisionEmail, breakdownRows, openingHoursRows } = require("../utils/bookingNotifications");
 const { renderEmail, blocks: emailBlocks } = require("../utils/emailTemplates");
 const { recurringDays, ukDay, ukMinutes } = require("../utils/recurrence");
-const { quote: quotePrice, TAX_KEY } = require("../utils/vatPricing");
+const { quote: quotePrice, addExtras, TAX_KEY } = require("../utils/vatPricing");
 const PlatformSettings = require("../models/PlatformSettings");
 const {
   calculateDailyPriceWithBreakdown,
@@ -457,11 +457,7 @@ async function createBooking({
   // 7. Add extras
   const validExtras = Array.isArray(property.extras) ? property.extras : [];
   const selectedExtras = validExtras.filter((e) => extras.includes(e.name));
-  const extrasTotal = selectedExtras.reduce(
-    (sum, e) => sum + (Number(e.price) || 0),
-    0
-  );
-  totalPrice += extrasTotal;
+  // Add-ons are priced after discounts, each with its own VAT (see addExtras).
 
   // 8. Apply discounts
   let discount = 0;
@@ -502,13 +498,13 @@ async function createBooking({
   // core only -- utils/vatPricing.js, the same function the site shows.
   // A listing with no VAT settings comes out exactly as before.
   const { commissionBase } = await PlatformSettings.getSettings();
-  const pricingBreakdown = quotePrice({
+  const pricingBreakdown = addExtras(quotePrice({
     corePence: Math.round(totalPrice * 100),
     quantity: totalUnits,
     tax: property.pricing?.vat?.[TAX_KEY[effectivePricingType]],
     commissionRate,
     commissionBase,
-  });
+  }), selectedExtras, commissionRate);
   totalPrice = pricingBreakdown.totalPence / 100;
   const platformFee = pricingBreakdown.commissionPence / 100;
   const hostAmount = pricingBreakdown.hostPayoutPence / 100;
