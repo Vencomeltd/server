@@ -255,6 +255,17 @@ router.post("/conversations/:id/messages", async (req, res) => {
 // SEO landing-page intros (write + approve) -- see routes/adminLandingPages.js.
 router.use("/landing-pages", requireAdminRole("content"), require("./adminLandingPages"));
 
+// ─── Searches and where visitors drop off (see routes/siteEvents.js)
+router.get("/analytics/searches", async (req, res) => {
+  try {
+    const days = Math.min(365, parseInt(req.query.days, 10) || 30);
+    res.json({ success: true, ...(await require("./siteEvents").searchReport(days)) });
+  } catch (err) {
+    console.error("Search analytics error:", err);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
 // ─── Visitor analytics -- country + how they found the site ───────────────────
 router.get("/analytics/visitors", async (req, res) => {
   try {
