@@ -53,7 +53,7 @@ const router = express.Router();
 // pricing.vat from the listing form: every figure is recomputed here (never
 // the browser's maths), and pricing[unit] becomes the core price ex VAT --
 // what every booking and commission calculation reads. See utils/vatPricing.js.
-const VAT_UNITS = ["hourly", "daily", "weekly", "monthly"];
+const VAT_UNITS = ["hourly", "halfDay", "daily", "weekly", "monthly"];
 function applyVatSettings(pricing, existingVat) {
   if (!pricing) return pricing;
   if (!pricing.vat) {
@@ -2010,6 +2010,22 @@ const updateListingHandler = async (req, res) => {
       }
     }
 
+    // Every subcategory the listing sits under; the first is also kept in
+    // `subcategory`, as when the listing is created.
+    let subcategories;
+    if (!isUnit && req.body.subcategories !== undefined) {
+      try {
+        subcategories = typeof req.body.subcategories === "string" ? JSON.parse(req.body.subcategories) : req.body.subcategories;
+      } catch {
+        subcategories = null;
+      }
+      if (!Array.isArray(subcategories) || !subcategories.every((name) => typeof name === "string")) {
+        cleanupTempFiles([...(req.files?.images || []), ...(req.files?.cqcDocuments || [])]);
+        return res.status(400).json({ error: "Invalid subcategories" });
+      }
+      subcategories = [...new Set(subcategories.map((name) => name.trim()).filter(Boolean))];
+    }
+
     if (req.files?.images?.length > 0) {
       if (isUnit &&property.images.length + req.files.images.length > MAX_ROOM_PHOTOS) {
         cleanupTempFiles(req.files.images);
@@ -2041,6 +2057,10 @@ const updateListingHandler = async (req, res) => {
     }
     if (location) property.location = location;
     if (req.body.subcategory !== undefined && !isUnit) property.subcategory = req.body.subcategory;
+    if (subcategories) {
+      property.subcategories = subcategories;
+      property.subcategory = subcategories[0] || "";
+    }
     if (coordinates) property.coordinates = coordinates;
 
     // Same fallback as create -- if the property still has no real
@@ -2086,7 +2106,7 @@ const updateListingHandler = async (req, res) => {
         // ignore malformed discounts payload rather than failing the whole update
       }
     }
-    if (bookingSettings) property.bookingSettings = bookingSettings;
+    if (bookingSettings) property.bookingSettings = { ...property.toObject?.().bookingSettings, ...bookingSettings };
     if (category) property.category = category;
     if (categories) {
       property.categories = categories;
@@ -2098,7 +2118,7 @@ const updateListingHandler = async (req, res) => {
     }
     if (minBookingHours !== undefined) property.minBookingHours = minBookingHours;
     // FIX: availability and blockedDates were missing from PUT
-    if (availability) property.availability = availability;
+    if (availability) property.availability = { ...property.toObject?.().availability, ...availability };
     if (deposit) property.deposit = { enabled: !!deposit.enabled, amount: deposit.enabled ? Number(deposit.amount) || 0 : 0 };
     if (depositPolicy) property.depositPolicy = normaliseDepositPolicy(depositPolicy);
     const blocksBefore = (property.blockedDates || []).map((b) => (b.toObject ? b.toObject() : b));

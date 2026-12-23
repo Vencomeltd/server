@@ -73,3 +73,70 @@ test("rejects empty, malformed and unknown categories", async () => {
     assert.deepEqual(doc.categories, [FIRST]);
   }
 });
+
+// Listings made before multiple categories have only `category`, with empty
+// category and subcategory lists. Uses the real model so its rules apply.
+test("an older listing takes more categories and several subcategories", async () => {
+  const doc = new Property({
+    title: "Synthetic studio", description: "Synthetic", host: "64b0000000000000000000a2", slug: "synthetic-studio",
+    category: FIRST, location: { address: "1 Synthetic Street", city: "Testville", country: "United Kingdom" },
+    coordinates: { latitude: 51.5, longitude: -0.1 }, pricing: { hourly: 75 },
+  });
+  doc.save = async () => { await doc.validate(); return doc; };
+  Property.findById = async () => doc;
+  await ready;
+  const put = (body) => fetch(`http://127.0.0.1:${server.address().port}/properties/${doc._id}`, {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+
+  let res = await put({
+    categories: JSON.stringify([FIRST, SECOND]),
+    subcategories: JSON.stringify(["Photography Studio", " YouTube/Video Studio ", "Photography Studio", ""]),
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(doc.categories.map(String), [FIRST, SECOND]);
+  assert.deepEqual([...doc.subcategories], ["Photography Studio", "YouTube/Video Studio"]);
+  assert.equal(doc.subcategory, "Photography Studio");
+
+  res = await put({ title: "Renamed" });
+  assert.deepEqual([...doc.subcategories], ["Photography Studio", "YouTube/Video Studio"]);
+
+  res = await put({ subcategories: "[]" });
+  assert.deepEqual([...doc.subcategories], []);
+  assert.equal(doc.subcategory, "");
+
+  res = await put({ subcategories: "not json" });
+  assert.equal(res.status, 400);
+});
+
+// The edit screen sends only some booking and availability settings.
+test("an edit keeps the settings the screen does not send", async () => {
+  const doc = new Property({
+    title: "Synthetic studio", description: "Synthetic", host: "64b0000000000000000000a2", slug: "synthetic-studio",
+    category: FIRST, location: { address: "1 Synthetic Street", city: "Testville", country: "United Kingdom" },
+    coordinates: { latitude: 51.5, longitude: -0.1 }, pricing: { hourly: 75 },
+    bookingSettings: { approveAllBookings: true, approveFirstFive: false, refundPolicy: "strict", bufferBefore: 15 },
+    availability: { maxAdvance: "3 months", weekendAvailable: false, sameDayCutoff: "12:00", openTime: "09:00" },
+  });
+  doc.save = async () => { await doc.validate(); return doc; };
+  Property.findById = async () => doc;
+  await ready;
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/properties/${doc._id}`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      bookingSettings: JSON.stringify({ instantBook: true, bufferBefore: 30, bufferAfter: 30, singleDayOnly: false }),
+      availability: JSON.stringify({ openDays: ["Monday"], openTime: "10:00" }),
+    }),
+  });
+  assert.equal(res.status, 200);
+  const { bookingSettings, availability } = doc.toObject();
+  assert.equal(bookingSettings.refundPolicy, "strict");
+  assert.equal(bookingSettings.approveAllBookings, true);
+  assert.equal(bookingSettings.approveFirstFive, false);
+  assert.equal(bookingSettings.instantBook, true);
+  assert.equal(bookingSettings.bufferBefore, 30);
+  assert.equal(availability.maxAdvance, "3 months");
+  assert.equal(availability.weekendAvailable, false);
+  assert.equal(availability.sameDayCutoff, "12:00");
+  assert.equal(availability.openTime, "10:00");
+});

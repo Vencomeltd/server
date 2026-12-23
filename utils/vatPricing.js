@@ -77,6 +77,6 @@ function buildUnitTax({ enteredPence, status, ratePct, utilities }) {
 }
 
 // pricing.vat key for a booking's pricing type (annual has no VAT settings).
-const TAX_KEY = { HOURLY: "hourly", DAILY: "daily", WEEKLY: "weekly", MONTHLY: "monthly" };
+const TAX_KEY = { HOURLY: "hourly", HALFDAY: "halfDay", DAILY: "daily", WEEKLY: "weekly", MONTHLY: "monthly" };
 
 module.exports = { VAT_STATUSES, DEFAULT_VAT_RATE, unitPrice, quote, buildUnitTax, TAX_KEY };

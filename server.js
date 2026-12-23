@@ -33,6 +33,7 @@ const setupDepositAutoRelease = require("./utils/depositAutoRelease");
 const setupWalletBalanceRelease = require("./utils/releaseWalletBalance");
 const setupPaymentsScheduler = require("./utils/paymentsV2/scheduler");
 const migrateLegacyDeposits = require("./utils/paymentsV2/migrateLegacyDeposits");
+const fixGarbledCountries = require("./utils/fixGarbledCountries");
 const { isPaymentsV2Enabled } = require("./config/payments");
 const setupScheduledBroadcasts = require("./utils/sendScheduledBroadcasts");
 const setupBookingExpiry = require("./utils/expirePendingBookings");
@@ -285,6 +286,7 @@ mongoose
   .connect(process.env.DATABASE)
   .then(() => {
     console.log("MongoDB connected");
+    fixGarbledCountries().catch((err) => console.error("[Countries] Clean-up failed:", err.message));
     // Payments v2: convert legacy deposits to card holds once, at start-up.
     if (isPaymentsV2Enabled()) {
       migrateLegacyDeposits().catch((err) => console.error("[Payments v2] Legacy deposit migration failed:", err.message));
