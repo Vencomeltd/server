@@ -1,4 +1,5 @@
 const express = require("express");
+const { cleanFaqs } = require("../utils/categoryFaqs");
 const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
@@ -2338,7 +2339,7 @@ router.get("/categories", async (req, res) => {
 
 router.post("/categories", async (req, res) => {
   try {
-    const { name, description, image, status, subcategories } = req.body;
+    const { name, description, image, status, subcategories, faqs } = req.body;
     if (!name || !description) return res.status(400).json({ error: "Name and description are required" });
 
     const existing = await Category.findOne({ name });
@@ -2356,6 +2357,7 @@ router.post("/categories", async (req, res) => {
       image: image || undefined,
       status: status === "draft" ? "draft" : "published",
       subcategories: cleanSubcategories,
+      faqs: cleanFaqs(faqs),
     });
     res.status(201).json({ success: true, category });
   } catch (err) {
@@ -2382,12 +2384,13 @@ router.patch("/categories/reorder", async (req, res) => {
 
 router.patch("/categories/:id", async (req, res) => {
   try {
-    const { name, description, image, status } = req.body;
+    const { name, description, image, status, faqs } = req.body;
     const update = {};
     if (name !== undefined) update.name = name;
     if (description !== undefined) update.description = description;
     if (image !== undefined) update.image = image;
     if (status !== undefined) update.status = status;
+    if (faqs !== undefined) update.faqs = cleanFaqs(faqs);
 
     const category = await Category.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true });
     if (!category) return res.status(404).json({ error: "Category not found" });

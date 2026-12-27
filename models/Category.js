@@ -27,6 +27,17 @@ const categorySchema = new mongoose.Schema(
     },
     subcategories: [subCategorySchema],
     description: { type: String, required: true },
+    // Questions and answers shown as dropdowns on this category's page.
+    faqs: {
+      type: [
+        {
+          _id: false,
+          question: { type: String, required: true, maxlength: 200 },
+          answer: { type: String, required: true, maxlength: 1500 },
+        },
+      ],
+      default: [],
+    },
     status: { type: String, enum: ["draft", "published"], default: "published" },
     // Display order on the homepage category strip / category nav, set by
     // admin drag-reorder. Lower sorts first; ties fall back to insertion
