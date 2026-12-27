@@ -34,6 +34,12 @@ function downloadUrl(key, fileName) {
   );
 }
 
+// The file with its type and size, for streaming it to an authorised person.
+async function getFile(key) {
+  const res = await s3.send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
+  return { body: res.Body, contentType: res.ContentType, length: res.ContentLength };
+}
+
 async function fileStream(key) {
   const res = await s3.send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
   return res.Body;
@@ -43,4 +49,4 @@ async function deleteFile(key) {
   await s3.send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }));
 }
 
-module.exports = { newKey, putFile, downloadUrl, fileStream, deleteFile };
+module.exports = { newKey, putFile, downloadUrl, fileStream, getFile, deleteFile };

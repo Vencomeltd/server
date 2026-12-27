@@ -10,6 +10,7 @@ const Category = require("../models/Category");
 const auth = require("../middleware/auth");
 const actAsHost = require("../middleware/actAsHost");
 const uploadToR2 = require("../utils/uploadService");
+const { savePrivate } = require("../utils/privateFiles");
 const { deleteFromR2 } = require("../utils/uploadService");
 const validatePricing = require("../middleware/validatePricing");
 const User = require("../models/User");
@@ -574,8 +575,8 @@ const createListingHandler = async (req, res) => {
       if (isUnit) cleanupTempFiles(req.files?.leaseFile);
       if (leaseFiles.length > 0) {
         try {
-          const uploadedLeaseUrls = await uploadFilesToR2(leaseFiles);
-          leaseAgreementUrl = uploadedLeaseUrls[0]; // Only one file expected
+          // Private: a lease has no public link. Only one file is expected.
+          leaseAgreementUrl = await savePrivate(leaseFiles[0].path, "listing-leases", leaseFiles[0].filename, leaseFiles[0].mimetype);
         } catch (uploadError) {
           console.error("Error uploading lease agreement to R2:", uploadError);
           return res.status(500).json({
@@ -2142,8 +2143,8 @@ const updateListingHandler = async (req, res) => {
     const leaseFiles = isUnit ? [] : req.files?.leaseFile || [];
     if (leaseFiles.length > 0) {
       try {
-        const uploadedLeaseUrls = await uploadFilesToR2(leaseFiles);
-        property.leaseAgreement = uploadedLeaseUrls[0]; // Only one file expected
+        // Private: a lease has no public link. Only one file is expected.
+        property.leaseAgreement = await savePrivate(leaseFiles[0].path, "listing-leases", leaseFiles[0].filename, leaseFiles[0].mimetype);
       } catch (uploadError) {
         console.error("Error uploading lease agreement to R2:", uploadError);
         return res.status(500).json({

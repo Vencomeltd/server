@@ -3,7 +3,7 @@ const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 const auth = require("../middleware/auth");
 const fs = require("fs");
 const path = require("path");
-const uploadToR2 = require("../utils/uploadService");
+const { savePrivate } = require("../utils/privateFiles");
 const User = require("../models/User");
 const multer = require("multer");
 const router = express.Router();
@@ -45,13 +45,15 @@ router.post("/business", auth, upload.single("idDocument"), async (req, res) => 
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ error: "User not found" });
 
-    const result = await uploadToR2(tempPath, req.file.filename, req.file.mimetype);
+    // Private: never a public link. Only an admin reviewing the application
+    // can open it (GET /admin/verifications/:userId/id-document).
+    const idDocumentKey = await savePrivate(tempPath, "id-documents", req.file.filename, req.file.mimetype);
 
     user.businessVerification = {
       companyName,
       websiteURL,
       vat,
-      idDocument: result.location,
+      idDocument: idDocumentKey,
       submittedAt: new Date(),
       status: "under_review",
     };
