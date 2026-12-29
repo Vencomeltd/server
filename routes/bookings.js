@@ -22,6 +22,8 @@ const {
   occupyingBookingFilter,
 } = require("../utils/unitAvailability");
 const { cancelUnpaidBookings } = require("../utils/bookingHold");
+const MembershipDay = require("../models/MembershipDay");
+const { londonDate } = require("../utils/londonDay");
 const { sendSeriesDecisionEmail, breakdownRows, openingHoursRows } = require("../utils/bookingNotifications");
 const { renderEmail, blocks: emailBlocks } = require("../utils/emailTemplates");
 const { recurringDays, ukDay, ukMinutes } = require("../utils/recurrence");
@@ -2328,6 +2330,13 @@ router.get("/property/:propertyId/unit-availability", async (req, res) => {
   }
 });
 
+// Days members have picked that leave no unit free.
+async function memberClosedDays(property) {
+  const days = await MembershipDay.find({ property: property._id, date: { $gte: londonDate(new Date()) } }).select("date");
+  const taken = days.reduce((count, day) => count.set(day.date, (count.get(day.date) || 0) + 1), new Map());
+  return [...taken].filter(([, units]) => units >= (property.unitsCount || 1)).map(([date]) => date);
+}
+
 router.get("/property/:propertyId/booked-dates", async (req, res) => {
   try {
     const Booking = require("../models/Booking");
@@ -2337,8 +2346,8 @@ router.get("/property/:propertyId/booked-dates", async (req, res) => {
     // a Mongoose CastError on every request, flattened into a silent 500.
     const isObjectId = /^[0-9a-fA-F]{24}$/.test(req.params.propertyId);
     const property = isObjectId
-      ? await Property.findById(req.params.propertyId).select("_id")
-      : await Property.findOne({ slug: req.params.propertyId }).select("_id");
+      ? await Property.findById(req.params.propertyId).select("_id unitsCount")
+      : await Property.findOne({ slug: req.params.propertyId }).select("_id unitsCount");
     if (!property) {
       return res.json({ success: true, bookedDates: [] });
     }
@@ -2353,7 +2362,7 @@ router.get("/property/:propertyId/booked-dates", async (req, res) => {
       end: b.checkOut,
     }));
 
-    res.json({ success: true, bookedDates });
+    res.json({ success: true, bookedDates, closedDays: await memberClosedDays(property) });
   } catch (err) {
     console.error("Error fetching booked dates:", err);
     res.status(500).json({ error: "Server error" });

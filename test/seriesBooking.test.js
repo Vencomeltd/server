@@ -41,6 +41,8 @@ Property.updateMany = async () => {};
 // Dates other people have already booked, and what this test run saved.
 let taken = [];
 let saved = [];
+// No member has picked a day in these tests.
+require("../models/MembershipDay").find = () => ({ select: async () => [] });
 Booking.find = (query) => ({
   select: async (fields) => {
     if (fields !== "unitIndex") return []; // the guest has no earlier unpaid attempts

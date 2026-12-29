@@ -41,6 +41,8 @@ const listing = (extra = {}) => ({
 let property = listing();
 Property.findOne = () => ({ populate: async () => property });
 Property.findByIdAndUpdate = async () => {};
+// No member has picked a day in these tests.
+require("../models/MembershipDay").find = () => ({ select: async () => [] });
 Booking.find = () => ({ select: async () => [] });
 Booking.updateMany = async () => {};
 let saved = [];

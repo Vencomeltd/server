@@ -67,6 +67,8 @@ Property.findByIdAndUpdate = async () => {};
 Property.updateMany = async () => {};
 
 let saved = [];
+// No member has picked a day in these tests.
+require("../models/MembershipDay").find = () => ({ select: async () => [] });
 Booking.find = () => ({ select: async () => [] });
 Booking.updateMany = async () => {};
 Booking.prototype.save = async function () {

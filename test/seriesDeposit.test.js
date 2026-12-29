@@ -42,6 +42,8 @@ const query = (results) => {
   for (const m of ["sort", "select", "populate", "limit", "lean"]) q[m] = () => q;
   return q;
 };
+// No member has picked a day in these tests.
+require("../models/MembershipDay").find = () => ({ select: async () => [] });
 Booking.find = (filter) => query(store.filter((b) => matches(b, filter)));
 
 const DAY = 24 * 3600 * 1000;

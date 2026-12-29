@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router({ mergeParams: true }); // ← must have this
 const Property = require("../models/Property");
 const auth = require("../middleware/auth");
+const { memberDaysUnderNewBlocks } = require("../utils/memberDayConflicts");
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -128,7 +129,9 @@ router.post("/:id/block", auth, async (req, res) => {
     await property.save();
 
     const added = property.blockedDates[property.blockedDates.length - 1];
+    const memberDays = await memberDaysUnderNewBlocks(property._id, [], [added]);
     res.status(201).json({
+      ...(memberDays.length && { memberDays }),
       id: added._id,
       start: added.start.toISOString().split("T")[0],
       end: added.end.toISOString().split("T")[0],

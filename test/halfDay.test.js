@@ -32,6 +32,8 @@ const property = {
   },
   unitsCount: 1, blockedDates: [], bookingSettings: {}, listingTerms: "", extras: [],
 };
+// No member has picked a day in these tests.
+require("../models/MembershipDay").find = () => ({ select: async () => [] });
 let existing = [];
 Property.findOne = () => ({ populate: async () => property });
 Property.findByIdAndUpdate = async () => {};
