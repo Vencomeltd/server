@@ -34,9 +34,12 @@ const membershipSchema = new mongoose.Schema(
     property: { type: mongoose.Schema.Types.ObjectId, ref: "Property", required: true, index: true },
     host: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
     guest: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    // The plan joined. Missing on older memberships: they are on the listing's first.
+    plan: { type: mongoose.Schema.Types.ObjectId, ref: "MembershipPlan" },
     // pending: first payment not made yet. active: a member. ended: over.
     status: { type: String, enum: ["pending", "active", "ended"], default: "pending", index: true },
     terms: {
+      planName: String,
       daysPerMonth: Number,
       weekdays: [String],
       openTime: String,

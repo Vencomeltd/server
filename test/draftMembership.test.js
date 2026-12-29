@@ -23,7 +23,7 @@ const Draft = require("../models/Draft");
 const Property = require("../models/Property");
 const MembershipPlan = require("../models/MembershipPlan");
 const { parsePlan } = require("../utils/membershipPlan");
-const { publishDraftPlan } = require("../utils/draftMembership");
+const { publishDraftPlans } = require("../utils/draftMembership");
 
 const WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 const input = (extra = {}) => ({
@@ -79,7 +79,7 @@ test("a host saves a plan on their draft, and it is not a real plan yet", async 
   assert.equal(res.status, 200);
   assert.equal(res.body.plan.monthly.total, 418.8);
   assert.equal(draftWrites[0].filter.host, HOST);
-  assert.equal(draftWrites[0].update.$set.membershipPlan.enteredPence, 34900);
+  assert.equal(draftWrites[0].update.$set.membershipPlans[0].enteredPence, 34900);
   assert.equal(planWrites.length, 0);
 });
 
@@ -112,9 +112,9 @@ test("the host's list shows drafts with their plan and any problem with it", asy
 
 test("publishing makes the plan live on the new listing", async () => {
   draft.membershipPlan = storedPlan;
-  assert.equal(await publishDraftPlan(DRAFT, HOST, listing()), "live");
+  assert.equal(await publishDraftPlans(DRAFT, HOST, listing()), "live");
   const [{ filter, update }] = planWrites;
-  assert.equal(filter.property, listing()._id);
+  assert.deepEqual(filter, { _id: DRAFT, property: listing()._id }); // publishing twice changes the same plan
   assert.equal(update.$set.active, true);
   assert.equal(update.$set.host, HOST);
   assert.equal(update.$set.enteredPence, 34900);
@@ -122,17 +122,17 @@ test("publishing makes the plan live on the new listing", async () => {
 
 test("a plan that no longer fits, or that the host paused, is published paused", async () => {
   draft.membershipPlan = storedPlan;
-  assert.equal(await publishDraftPlan(DRAFT, HOST, listing({ availability: { openDays: ["Monday"] } })), "paused");
+  assert.equal(await publishDraftPlans(DRAFT, HOST, listing({ availability: { openDays: ["Monday"] } })), "paused");
   draft.membershipPlan = { ...storedPlan, active: false };
-  assert.equal(await publishDraftPlan(DRAFT, HOST, listing()), "paused");
+  assert.equal(await publishDraftPlans(DRAFT, HOST, listing()), "paused");
   assert.deepEqual(planWrites.map((w) => w.update.$set.active), [false, false]);
 });
 
 test("nothing is published without a plan, or from someone else's draft", async () => {
-  assert.equal(await publishDraftPlan(DRAFT, HOST, listing()), null);
+  assert.equal(await publishDraftPlans(DRAFT, HOST, listing()), null);
   draft.membershipPlan = storedPlan;
-  assert.equal(await publishDraftPlan(DRAFT, "64b0000000000000000000ff", listing()), null);
-  assert.equal(await publishDraftPlan("nope", HOST, listing()), null);
+  assert.equal(await publishDraftPlans(DRAFT, "64b0000000000000000000ff", listing()), null);
+  assert.equal(await publishDraftPlans("nope", HOST, listing()), null);
   assert.equal(planWrites.length, 0);
 });
 
@@ -142,5 +142,53 @@ test("a failed save never breaks publishing", async (t) => {
     throw new Error("synthetic");
   });
   t.mock.method(console, "error", () => {});
-  assert.equal(await publishDraftPlan(DRAFT, HOST, listing()), "failed");
+  assert.equal(await publishDraftPlans(DRAFT, HOST, listing()), "failed");
+});
+
+// ── Several plans on one draft ───────────────────────────────────────────────
+const P1 = "64b0000000000000000000e1";
+const P2 = "64b0000000000000000000e2";
+const two = () => [{ ...storedPlan, _id: P1, name: "Full" }, { ...storedPlan, _id: P2, name: "Part-time" }];
+
+test("a second plan is added beside one saved before there could be several", async () => {
+  draft.membershipPlan = storedPlan;
+  const res = await call("POST", `/draft-plans/${DRAFT}`, input({ name: " Part-time " }));
+  assert.equal(res.status, 200);
+  assert.equal(res.body.plan.name, "Part-time");
+  const { $set, $unset } = draftWrites[0].update;
+  assert.deepEqual($set.membershipPlans.map((p) => p._id), [DRAFT, res.body.plan.id]);
+  assert.ok("membershipPlan" in $unset);
+});
+
+test("one plan is edited or deleted without touching the other; six is the most", async () => {
+  draft.membershipPlans = two();
+  await call("PUT", `/draft-plans/${DRAFT}/${P2}`, input({ monthlyPrice: 99 }));
+  await call("DELETE", `/draft-plans/${DRAFT}/${P1}`);
+  const [edited, deleted] = draftWrites.map((w) => w.update.$set.membershipPlans);
+  assert.deepEqual(edited.map((p) => [p._id, p.name, p.enteredPence]), [[P1, "Full", 34900], [P2, "Part-time", 9900]]);
+  assert.deepEqual(deleted.map((p) => p._id), [P2]);
+  assert.equal((await call("PUT", `/draft-plans/${DRAFT}/nope`, input())).status, 404);
+  assert.equal((await call("DELETE", `/draft-plans/${DRAFT}/nope`)).status, 404);
+  draft.membershipPlans = Array.from({ length: 6 }, (_, i) => ({ ...storedPlan, _id: `p${i}` }));
+  assert.match((await call("POST", `/draft-plans/${DRAFT}`, input())).body.error, /up to 6/);
+  assert.equal(draftWrites.length, 2);
+});
+
+test("each draft plan carries its own problem", async () => {
+  draft = draftDoc({ availabilityDays: ["Monday"] }, {
+    membershipPlans: [{ ...storedPlan, _id: P1 }, { ...storedPlan, _id: P2, weekdays: ["Monday"], daysPerMonth: 2 }],
+  });
+  const [shown] = (await call("GET", "/listings")).body.drafts;
+  assert.match(shown.plans[0].problem, /closed on Tuesday/);
+  assert.equal(shown.plans[1].problem, null);
+  assert.equal(shown.plan.id, P1);
+});
+
+test("publishing creates every plan, and says paused if any of them is", async () => {
+  draft.membershipPlans = two();
+  assert.equal(await publishDraftPlans(DRAFT, HOST, listing()), "live");
+  assert.deepEqual(planWrites.map((w) => [w.filter._id, w.update.$set.name]), [[P1, "Full"], [P2, "Part-time"]]);
+  draft.membershipPlans[0].active = false;
+  assert.equal(await publishDraftPlans(DRAFT, HOST, listing()), "paused");
+  assert.deepEqual(planWrites.slice(2).map((w) => w.update.$set.active), [false, true]);
 });
