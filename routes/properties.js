@@ -17,6 +17,7 @@ const User = require("../models/User");
 const { memberDaysUnderNewBlocks } = require("../utils/memberDayConflicts");
 const Report = require("../models/Report");
 const Draft = require("../models/Draft");
+const { publishDraftPlan } = require("../utils/draftMembership");
 const makeUserHost = require("../utils/stripeConnect");
 const { getUnitOccupancy, isFullyBooked } = require("../utils/unitAvailability");
 const sendEmail = require("../utils/sendEmail");
@@ -720,7 +721,10 @@ const createListingHandler = async (req, res) => {
       // atomically with creation, is what stops the hourly draft-reminder
       // cron in server.js from emailing hosts about listings they already
       // published.
+      let membership = null;
       if (req.body.draftId) {
+        // A membership set up on the draft goes live with the listing.
+        membership = await publishDraftPlan(req.body.draftId, req.user.id, savedProperty);
         await Draft.deleteOne({ _id: req.body.draftId, host: req.user.id }).catch(
           (err) => console.error("Draft cleanup on publish failed:", err.message)
         );
@@ -730,7 +734,7 @@ const createListingHandler = async (req, res) => {
       // "new space" emails, and it never makes someone a host.
       if (isUnit) {
         const room = roomPayload(savedProperty, building);
-        return res.status(201).json({ success: true, message: "Room created successfully", property: room, unit: room });
+        return res.status(201).json({ success: true, message: "Room created successfully", property: room, unit: room, membership });
       }
 
       // Notify admins of new listing (not when an admin just published it
@@ -781,6 +785,7 @@ const createListingHandler = async (req, res) => {
         success: true,
         message: "Property created successfully",
         property: savedProperty,
+        membership,
       });
 
       const displayName = user.displayName || user.firstName || "there";

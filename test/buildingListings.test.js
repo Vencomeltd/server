@@ -164,6 +164,33 @@ const unitBody = (extra = {}) => ({
   ...extra,
 });
 
+// ── Publishing a draft with a membership ─────────────────────────────────
+test("publishing a draft makes its membership live and removes the draft", async (t) => {
+  const Draft = require("../models/Draft");
+  const MembershipPlan = require("../models/MembershipPlan");
+  const draftId = "64b0000000000000000000d1";
+  const week = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+  const membershipPlan = {
+    active: true, enteredPence: 34900, vatStatus: "none", vatRatePct: 0, daysPerMonth: 10, weekdays: week,
+    openTime: "09:00", closeTime: "17:00", places: 2, minimumMonths: 1, depositPence: 0, notes: "",
+  };
+  const saved = [];
+  const removed = [];
+  t.mock.method(Draft, "findOne", ({ _id, host }) => query(() => (_id === draftId && host === HOST ? { membershipPlan } : null)));
+  t.mock.method(Draft, "deleteOne", async (filter) => { removed.push(filter); });
+  t.mock.method(MembershipPlan, "findOneAndUpdate", async (filter, update) => { saved.push({ filter, update }); });
+
+  const { status, body } = await call("POST", "/properties", {
+    user: HOST,
+    body: buildingForm({ listingType: "single", title: "Synthetic Studio", draftId, pricing: JSON.stringify({ pricingType: "DAILY", daily: 45 }), availability: JSON.stringify({ openDays: week, openTime: "09:00", closeTime: "17:00" }) }),
+  });
+  assert.equal(status, 201, JSON.stringify(body));
+  assert.equal(body.membership, "live");
+  assert.equal(String(saved[0].filter.property), body.property._id);
+  assert.equal(saved[0].update.$set.active, true);
+  assert.equal(removed[0]._id, draftId);
+});
+
 // ── Creating a building ──────────────────────────────────────────────────
 test("a building is created with photos but without pricing", async () => {
   const { status, body } = await call("POST", "/properties", { user: HOST, body: buildingForm() });

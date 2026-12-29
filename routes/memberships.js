@@ -7,7 +7,9 @@ const Membership = require("../models/Membership");
 const User = require("../models/User");
 const auth = require("../middleware/auth");
 const { blockDuringImpersonation } = require("../middleware/auth");
+const Draft = require("../models/Draft");
 const { parsePlan, planView } = require("../utils/membershipPlan");
+const { DRAFT_FIELDS, draftListing, draftPlanProblem } = require("../utils/draftMembership");
 const { applyPayment, endDateFor, releaseDays, PENDING_MINUTES } = require("../utils/membershipBilling");
 const { listDays, pickDay, removeDay } = require("../utils/membershipDays");
 const MembershipDay = require("../models/MembershipDay");
@@ -22,7 +24,8 @@ const router = express.Router();
 // Buildings are not booked themselves; their rooms are.
 const BOOKABLE = ["single", "unit"];
 
-// The signed-in host's bookable listings, each with its plan or null.
+// The signed-in host's bookable listings and unpublished drafts, each with its
+// plan or null.
 router.get("/listings", auth, async (req, res) => {
   try {
     const listings = await Property.find({ host: req.user.id, listingType: { $ne: "building" } })
@@ -31,8 +34,24 @@ router.get("/listings", auth, async (req, res) => {
       .lean();
     const plans = await MembershipPlan.find({ host: req.user.id }).lean();
     const byProperty = new Map(plans.map((plan) => [String(plan.property), plan]));
+    const drafts = await Draft.find({ host: req.user.id, "formData.listingType": { $ne: "building" } })
+      .select(DRAFT_FIELDS)
+      .sort({ updatedAt: -1 })
+      .lean();
     res.json({
       success: true,
+      drafts: drafts.map((draft) => {
+        const listing = draftListing(draft);
+        return {
+          id: String(draft._id),
+          title: draft.title,
+          building: draft.formData?.parentBuildingTitle || null,
+          units: listing.unitsCount,
+          ...listing.availability,
+          plan: planView(draft.membershipPlan),
+          problem: draftPlanProblem(draft),
+        };
+      }),
       listings: listings.map((listing) => ({
         id: String(listing._id),
         title: listing.title,
@@ -112,6 +131,31 @@ router.put("/plans/:propertyId", auth, async (req, res) => {
     res.json({ success: true, plan: planView(saved) });
   } catch (err) {
     console.error("Membership plan save error:", err.message);
+    res.status(500).json({ error: "Could not save the plan." });
+  }
+});
+
+// The same for a draft. Nobody can join it: the plan becomes a real one when
+// the draft is published (utils/draftMembership.js).
+router.put("/draft-plans/:draftId", auth, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.draftId)) return res.status(400).json({ error: "Invalid draft" });
+    const mine = { _id: req.params.draftId, host: req.user.id };
+    const draft = await Draft.findOne(mine).select(DRAFT_FIELDS).lean();
+    if (!draft) return res.status(404).json({ error: "Draft not found" });
+    const listing = draftListing(draft);
+    if (!BOOKABLE.includes(listing.listingType)) {
+      return res.status(400).json({ error: "Set the plan on a room, not the whole building." });
+    }
+
+    const { error, plan } = parsePlan(req.body, listing);
+    if (error) return res.status(400).json({ error });
+
+    const saved = await Draft.updateOne(mine, { $set: { membershipPlan: plan } });
+    if (!saved.matchedCount) return res.status(404).json({ error: "Draft not found" });
+    res.json({ success: true, plan: planView(plan) });
+  } catch (err) {
+    console.error("Draft membership plan save error:", err.message);
     res.status(500).json({ error: "Could not save the plan." });
   }
 });
