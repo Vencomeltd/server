@@ -17,7 +17,7 @@ const User = require("../models/User");
 const { memberDaysUnderNewBlocks } = require("../utils/memberDayConflicts");
 const Report = require("../models/Report");
 const Draft = require("../models/Draft");
-const { publishDraftPlan } = require("../utils/draftMembership");
+const { publishDraftPlans } = require("../utils/draftMembership");
 const makeUserHost = require("../utils/stripeConnect");
 const { getUnitOccupancy, isFullyBooked } = require("../utils/unitAvailability");
 const sendEmail = require("../utils/sendEmail");
@@ -723,8 +723,8 @@ const createListingHandler = async (req, res) => {
       // published.
       let membership = null;
       if (req.body.draftId) {
-        // A membership set up on the draft goes live with the listing.
-        membership = await publishDraftPlan(req.body.draftId, req.user.id, savedProperty);
+        // Memberships set up on the draft go live with the listing.
+        membership = await publishDraftPlans(req.body.draftId, req.user.id, savedProperty);
         await Draft.deleteOne({ _id: req.body.draftId, host: req.user.id }).catch(
           (err) => console.error("Draft cleanup on publish failed:", err.message)
         );

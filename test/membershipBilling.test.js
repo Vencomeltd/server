@@ -99,7 +99,8 @@ const plan = new MembershipPlan({
   minimumMonths: 1,
   depositPence: 5000,
 });
-MembershipPlan.findOne = () => chain(plan);
+let plans = [plan];
+MembershipPlan.find = () => chain(plans);
 
 // Picked days, with the same two unique rules as the real collection.
 let pickedDays = [];
@@ -136,7 +137,6 @@ const hydrate = (doc) => Membership.hydrate(new Membership(doc).toObject());
 Membership.find = (filter) => chain(matching(filter).map(hydrate));
 Membership.findOne = (filter) => chain(matching(filter).map(hydrate)[0] || null);
 Membership.findById = (memberId) => Membership.findOne({ _id: String(memberId) });
-Membership.countDocuments = async (filter) => matching(filter).length;
 Membership.prototype.save = async function save() {
   const doc = plain(this.toObject());
   doc.updatedAt = new Date();
@@ -183,6 +183,7 @@ const days = (date, n) => new Date(new Date(date).getTime() + n * DAY);
 const only = () => store[0];
 const reset = () => {
   store = [];
+  plans = [plan];
   pickedDays = [];
   bookings = [];
   listing.blockedDates = [];
@@ -193,7 +194,7 @@ const reset = () => {
   intents.clear();
   byKey.clear();
 };
-const join = () => call("POST", `/join/${LISTING}`, { agreed: true });
+const join = (planId) => call("POST", `/join/${LISTING}`, { agreed: true, planId });
 const pay = () => {
   const pi = intents.get(only().periods[0].paymentIntentId);
   pi.status = "succeeded";
@@ -420,12 +421,75 @@ test("a failed payment stops new picks", async () => {
 test("two joins at once cannot both take the last place", async () => {
   reset();
   await join();
-  const count = Membership.countDocuments;
+  const { find } = Membership;
   let calls = 0;
-  Membership.countDocuments = async (filter) => (calls++ === 0 ? 0 : count(filter));
+  Membership.find = (filter) => (calls++ === 0 ? chain([]) : find(filter));
   currentUser = id().toString();
   const res = await join();
-  Membership.countDocuments = count;
+  Membership.find = find;
   assert.equal(res.status, 409);
   assert.equal(store.filter((m) => m.status === "pending").length, 1);
+});
+
+// ── Several plans on one listing ─────────────────────────────────────────────
+// Beside `plan` (10 of the 12 days Monday to Wednesday have): 2 days, 5 places.
+const small = new MembershipPlan({ ...plan.toObject(), _id: id(), name: "Part-time", daysPerMonth: 2, places: 5, depositPence: 0 });
+const paused = new MembershipPlan({ ...plan.toObject(), _id: id(), active: false });
+const left = async () => (await call("GET", `/public/${LISTING}`)).body.offers.map((o) => o.placesLeft);
+
+test("plans share the space's days, whichever one is joined", async () => {
+  reset();
+  plans = [plan, small, paused];
+  const { offer, offers } = (await call("GET", `/public/${LISTING}`)).body;
+  assert.deepEqual(offers.map((o) => o.name), ["", "Part-time"]);
+  assert.equal(offer.id, String(plan._id));
+  assert.deepEqual(await left(), [1, 5]);
+
+  assert.equal((await join(String(small._id))).status, 200);
+  assert.equal(only().plan.toString(), String(small._id));
+  assert.equal(only().terms.planName, "Part-time");
+  assert.match(only().agreement, /^Part-time membership of Synthetic Room: 2 days/);
+  assert.deepEqual(await left(), [1, 4]); // 2 of 12 days gone: ten still fit
+  currentUser = id().toString();
+  assert.equal((await join()).status, 200); // no planId: the first plan
+  assert.equal(store[1].plan.toString(), String(plan._id));
+  assert.deepEqual(await left(), [0, 0]); // all 12 days sold, though 4 places are unused
+  currentUser = id().toString();
+  assert.equal((await join(String(small._id))).status, 409);
+  assert.equal((await join(String(paused._id))).status, 404);
+});
+
+test("a member from before plans had ids counts on the first plan", async () => {
+  reset();
+  plans = [plan, small];
+  await join();
+  await pay();
+  delete only().plan;
+  assert.deepEqual(await left(), [0, 1]);
+});
+
+test("changing plan before paying cancels the first payment", async () => {
+  reset();
+  plans = [plan, small];
+  await join(String(plan._id));
+  const first = only();
+  const res = await join(String(small._id));
+  assert.equal(res.status, 200);
+  assert.equal(res.body.amount, 360);
+  assert.equal(intents.get(first.periods[0].paymentIntentId).status, "canceled");
+  assert.deepEqual(store.map((m) => [m.status, m.endReason]).sort(), [["ended", "not_paid"], ["pending", undefined]]);
+  // Asking again for the same plan resumes it.
+  assert.equal((await join(String(small._id))).body.membershipId, res.body.membershipId);
+  assert.equal(stripeLog.intents.length, 2);
+});
+
+test("someone who can't get the other plan keeps the payment they started", async () => {
+  reset();
+  plans = [plan, small];
+  currentUser = id().toString();
+  await join(String(plan._id));
+  currentUser = GUEST;
+  await join(String(small._id));
+  assert.equal((await join(String(plan._id))).status, 409);
+  assert.deepEqual(store.map((m) => m.status), ["pending", "pending"]);
 });

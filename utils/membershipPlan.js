@@ -57,6 +57,8 @@ function parsePlan(input = {}, listing) {
 
   return {
     plan: {
+      // Pages from before plans had names don't send one: leave it as it is.
+      ...(input.name !== undefined && { name: String(input.name || "").trim().slice(0, 60) }),
       active: input.active !== false,
       enteredPence,
       vatStatus,
@@ -82,6 +84,8 @@ function planView(doc) {
     ratePct: doc.vatRatePct,
   });
   return {
+    id: doc._id ? String(doc._id) : undefined,
+    name: doc.name || "",
     active: doc.active,
     monthlyPrice: doc.enteredPence / 100,
     vatStatus: doc.vatStatus,

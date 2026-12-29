@@ -23,9 +23,11 @@ const draftSchema = new mongoose.Schema(
     step: { type: Number, default: 1 },
     coverImage: { type: String, default: "" },
     formData: { type: mongoose.Schema.Types.Mixed, default: {} },
-    // A membership plan set up before publishing (utils/draftMembership.js), in
-    // the MembershipPlan shape. Kept out of formData, which the wizard's
-    // autosave replaces whole.
+    // Membership plans set up before publishing (utils/draftMembership.js), in
+    // the MembershipPlan shape with a string _id. Kept out of formData, which
+    // the wizard's autosave replaces whole.
+    membershipPlans: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+    // The single plan a draft could have before that. Read, never written.
     membershipPlan: { type: mongoose.Schema.Types.Mixed },
     // Tracks the last "finish your listing" reminder email so the 24h cron
     // (server.js) knows who's due for the next one, rather than re-emailing

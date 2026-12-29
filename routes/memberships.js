@@ -9,7 +9,8 @@ const auth = require("../middleware/auth");
 const { blockDuringImpersonation } = require("../middleware/auth");
 const Draft = require("../models/Draft");
 const { parsePlan, planView } = require("../utils/membershipPlan");
-const { DRAFT_FIELDS, draftListing, draftPlanProblem } = require("../utils/draftMembership");
+const { DRAFT_FIELDS, draftListing, draftPlans, planProblem } = require("../utils/draftMembership");
+const { planIdOf, placesLeft } = require("../utils/membershipSpace");
 const { applyPayment, endDateFor, releaseDays, PENDING_MINUTES } = require("../utils/membershipBilling");
 const { listDays, pickDay, removeDay } = require("../utils/membershipDays");
 const MembershipDay = require("../models/MembershipDay");
@@ -23,17 +24,19 @@ const router = express.Router();
 
 // Buildings are not booked themselves; their rooms are.
 const BOOKABLE = ["single", "unit"];
+const MOST_PLANS = 6;
+const OLDEST_FIRST = { createdAt: 1, _id: 1 };
 
 // The signed-in host's bookable listings and unpublished drafts, each with its
-// plan or null.
+// plans. `plan` is the first of them, for pages from before there could be several.
 router.get("/listings", auth, async (req, res) => {
   try {
     const listings = await Property.find({ host: req.user.id, listingType: { $ne: "building" } })
       .select("title parentBuildingTitle listingType isActive unitsCount availability")
       .sort({ createdAt: -1 })
       .lean();
-    const plans = await MembershipPlan.find({ host: req.user.id }).lean();
-    const byProperty = new Map(plans.map((plan) => [String(plan.property), plan]));
+    const plans = await MembershipPlan.find({ host: req.user.id }).sort(OLDEST_FIRST).lean();
+    const plansOf = (listing) => plans.filter((plan) => String(plan.property) === String(listing._id)).map(planView);
     const drafts = await Draft.find({ host: req.user.id, "formData.listingType": { $ne: "building" } })
       .select(DRAFT_FIELDS)
       .sort({ updatedAt: -1 })
@@ -42,14 +45,16 @@ router.get("/listings", auth, async (req, res) => {
       success: true,
       drafts: drafts.map((draft) => {
         const listing = draftListing(draft);
+        const views = draftPlans(draft).map((plan) => ({ ...planView(plan), problem: planProblem(plan, listing) }));
         return {
           id: String(draft._id),
           title: draft.title,
           building: draft.formData?.parentBuildingTitle || null,
           units: listing.unitsCount,
           ...listing.availability,
-          plan: planView(draft.membershipPlan),
-          problem: draftPlanProblem(draft),
+          plans: views,
+          plan: views[0] || null,
+          problem: views[0]?.problem || null,
         };
       }),
       listings: listings.map((listing) => ({
@@ -61,7 +66,8 @@ router.get("/listings", auth, async (req, res) => {
         openDays: listing.availability?.openDays || [],
         openTime: listing.availability?.openTime || "",
         closeTime: listing.availability?.closeTime || "",
-        plan: planView(byProperty.get(String(listing._id))),
+        plans: plansOf(listing),
+        plan: plansOf(listing)[0] || null,
       })),
     });
   } catch (err) {
@@ -94,6 +100,7 @@ router.get("/host/members", auth, async (req, res) => {
       members: members.map((m) => ({
         id: String(m._id),
         listing: listingName(m.property) || "Listing",
+        planName: m.terms.planName || "",
         name: m.guest?.displayName || [m.guest?.firstName, m.guest?.lastName].filter(Boolean).join(" ") || "Member",
         since: m.startDate,
         paidUntil: paidTo(m),
@@ -109,35 +116,29 @@ router.get("/host/members", auth, async (req, res) => {
   }
 });
 
-// Create or change the plan of one of the host's own listings.
-router.put("/plans/:propertyId", auth, async (req, res) => {
+// ── The host's plans ───────────────────────────────────────────────────────
+
+// Runs `work` for one of the host's own listings, or one of their drafts.
+const forListing = (work) => async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.propertyId)) return res.status(400).json({ error: "Invalid listing" });
-    const listing = await Property.findById(req.params.propertyId).select("host listingType unitsCount availability");
+    const { propertyId, planId } = req.params;
+    if (![propertyId, planId ?? propertyId].every((id) => mongoose.isValidObjectId(id))) {
+      return res.status(400).json({ error: "Invalid listing" });
+    }
+    const listing = await Property.findById(propertyId).select("host listingType unitsCount availability");
     // Same answer for someone else's listing, so ids can't be probed.
     if (!listing || String(listing.host) !== req.user.id) return res.status(404).json({ error: "Listing not found" });
     if (!BOOKABLE.includes(listing.listingType || "single")) {
       return res.status(400).json({ error: "Set the plan on a room, not the whole building." });
     }
-
-    const { error, plan } = parsePlan(req.body, listing);
-    if (error) return res.status(400).json({ error });
-
-    const saved = await MembershipPlan.findOneAndUpdate(
-      { property: listing._id },
-      { $set: { ...plan, host: listing.host }, $setOnInsert: { property: listing._id } },
-      { upsert: true, returnDocument: "after", runValidators: true }
-    );
-    res.json({ success: true, plan: planView(saved) });
+    await work(req, res, listing);
   } catch (err) {
     console.error("Membership plan save error:", err.message);
     res.status(500).json({ error: "Could not save the plan." });
   }
-});
+};
 
-// The same for a draft. Nobody can join it: the plan becomes a real one when
-// the draft is published (utils/draftMembership.js).
-router.put("/draft-plans/:draftId", auth, async (req, res) => {
+const forDraft = (work) => async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.draftId)) return res.status(400).json({ error: "Invalid draft" });
     const mine = { _id: req.params.draftId, host: req.user.id };
@@ -147,44 +148,111 @@ router.put("/draft-plans/:draftId", auth, async (req, res) => {
     if (!BOOKABLE.includes(listing.listingType)) {
       return res.status(400).json({ error: "Set the plan on a room, not the whole building." });
     }
-
-    const { error, plan } = parsePlan(req.body, listing);
-    if (error) return res.status(400).json({ error });
-
-    const saved = await Draft.updateOne(mine, { $set: { membershipPlan: plan } });
-    if (!saved.matchedCount) return res.status(404).json({ error: "Draft not found" });
-    res.json({ success: true, plan: planView(plan) });
+    // Saves the draft's whole list, and answers with `plan` from it if given.
+    const save = async (plans, plan) => {
+      const saved = await Draft.updateOne(mine, { $set: { membershipPlans: plans }, $unset: { membershipPlan: "" } });
+      if (!saved.matchedCount) return res.status(404).json({ error: "Draft not found" });
+      res.json({ success: true, ...(plan && { plan: planView(plan) }) });
+    };
+    await work(req, res, { listing, plans: draftPlans(draft), save });
   } catch (err) {
     console.error("Draft membership plan save error:", err.message);
     res.status(500).json({ error: "Could not save the plan." });
   }
-});
+};
+
+const TOO_MANY = { error: `A listing can have up to ${MOST_PLANS} memberships.` };
+const NO_PLAN = { error: "Membership not found" };
+
+// Add a plan.
+router.post("/plans/:propertyId", auth, forListing(async (req, res, listing) => {
+  const { error, plan } = parsePlan(req.body, listing);
+  if (error) return res.status(400).json({ error });
+  if ((await MembershipPlan.countDocuments({ property: listing._id })) >= MOST_PLANS) return res.status(400).json(TOO_MANY);
+  const saved = await MembershipPlan.create({ ...plan, property: listing._id, host: listing.host });
+  res.json({ success: true, plan: planView(saved) });
+}));
+
+// Change a plan. Without an id (pages from before a listing could have several):
+// change the first one, or create it.
+router.put(["/plans/:propertyId", "/plans/:propertyId/:planId"], auth, forListing(async (req, res, listing) => {
+  const { error, plan } = parsePlan(req.body, listing);
+  if (error) return res.status(400).json({ error });
+  const { planId } = req.params;
+  const saved = await MembershipPlan.findOneAndUpdate(
+    { property: listing._id, ...(planId && { _id: planId }) },
+    { $set: { ...plan, host: listing.host } },
+    { returnDocument: "after", runValidators: true, ...(!planId && { upsert: true, sort: OLDEST_FIRST }) }
+  );
+  if (!saved) return res.status(404).json(NO_PLAN);
+  res.json({ success: true, plan: planView(saved) });
+}));
+
+// Delete a plan nobody is on. (Members keep the terms they joined with, but the
+// host's list and the places left are counted per plan.)
+router.delete("/plans/:propertyId/:planId", auth, forListing(async (req, res, listing) => {
+  const plans = await MembershipPlan.find({ property: listing._id }).sort(OLDEST_FIRST);
+  const plan = plans.find((p) => String(p._id) === req.params.planId);
+  if (!plan) return res.status(404).json(NO_PLAN);
+  const current = await Membership.find({ property: listing._id, status: { $ne: "ended" } }).select("plan");
+  if (current.some((membership) => planIdOf(membership, plans) === String(plan._id))) {
+    return res.status(409).json({ error: "Someone is on this membership, so it can't be deleted. To stop new people joining, edit it and untick Taking new members." });
+  }
+  await MembershipPlan.deleteOne({ _id: plan._id });
+  res.json({ success: true });
+}));
+
+// The same for a draft. Nobody can join these: they become real ones when the
+// draft is published (utils/draftMembership.js).
+router.post("/draft-plans/:draftId", auth, forDraft(async (req, res, { listing, plans, save }) => {
+  const { error, plan } = parsePlan(req.body, listing);
+  if (error) return res.status(400).json({ error });
+  if (plans.length >= MOST_PLANS) return res.status(400).json(TOO_MANY);
+  const added = { ...plan, _id: String(new mongoose.Types.ObjectId()) };
+  await save([...plans, added], added);
+}));
+
+router.put(["/draft-plans/:draftId", "/draft-plans/:draftId/:planId"], auth, forDraft(async (req, res, { listing, plans, save }) => {
+  const { error, plan } = parsePlan(req.body, listing);
+  if (error) return res.status(400).json({ error });
+  const { planId } = req.params;
+  const old = planId ? plans.find((p) => p._id === planId) : plans[0];
+  if (planId && !old) return res.status(404).json(NO_PLAN);
+  const changed = { ...old, ...plan, _id: old?._id || String(new mongoose.Types.ObjectId()) };
+  await save(old ? plans.map((p) => (p === old ? changed : p)) : [changed], changed);
+}));
+
+router.delete("/draft-plans/:draftId/:planId", auth, forDraft(async (req, res, { plans, save }) => {
+  const left = plans.filter((plan) => plan._id !== req.params.planId);
+  if (left.length === plans.length) return res.status(404).json(NO_PLAN);
+  await save(left);
+}));
 
 // ── Members ────────────────────────────────────────────────────────────────
 
 const OPEN_INTENT = ["requires_payment_method", "requires_confirmation", "requires_action"];
 const pounds = (pence) => pence / 100;
 
-// The listing and its plan, only when someone could join it today.
+// The listing and its plans (oldest first), only when someone could join one today.
 async function joinable(propertyId) {
   if (!mongoose.isValidObjectId(propertyId)) return null;
-  const plan = await MembershipPlan.findOne({ property: propertyId, active: true });
-  if (!plan) return null;
+  const plans = await MembershipPlan.find({ property: propertyId }).sort(OLDEST_FIRST);
+  if (!plans.some((plan) => plan.active)) return null;
   const listing = await Property.findById(propertyId).select(
-    "title host isActive listingType parentBuilding parentBuildingTitle location unitDetails"
+    "title host isActive listingType parentBuilding parentBuildingTitle location unitDetails unitsCount"
   );
   if (!listing?.isActive || listing.unitDetails?.availability?.status === "let") return null;
   if (listing.listingType === "unit") {
     const building = await Property.findById(listing.parentBuilding).select("isActive");
     if (!building?.isActive) return null;
   }
-  return { plan, listing };
+  return { plans, listing };
 }
 
-// Places held: members, plus joins started in the last hour. `before` counts
-// only those that got in ahead of that membership.
-const placesTaken = (propertyId, exceptGuest, before) =>
-  Membership.countDocuments({
+// Who holds a place, on any of the listing's plans: members, plus joins started
+// in the last hour. `before` keeps only those that got in ahead of that membership.
+const placeHolders = (propertyId, exceptGuest, before) =>
+  Membership.find({
     property: propertyId,
     ...(before && { _id: { $lt: before } }),
     ...(exceptGuest && { guest: { $ne: exceptGuest } }),
@@ -192,36 +260,45 @@ const placesTaken = (propertyId, exceptGuest, before) =>
       { status: "active" },
       { status: "pending", updatedAt: { $gt: new Date(Date.now() - PENDING_MINUTES * 60 * 1000) } },
     ],
-  });
+  }).select("plan terms");
 
 // What a member agrees to, stored word for word on the membership.
 function agreementText({ view, name }) {
   const deposit = view.deposit ? ` A refundable deposit of £${view.deposit.toFixed(2)} is taken with the first payment and returned after the membership ends.` : "";
   const minimum = view.minimumMonths > 1 ? ` The minimum term is ${view.minimumMonths} months.` : "";
-  return `Membership of ${name}: ${view.daysPerMonth} days a month for £${view.monthly.total.toFixed(2)} a month, charged to my card automatically each month until I cancel.${minimum} Unused days are lost. Cancelling stops the next payment after the minimum term; months already paid are not refunded.${deposit}`;
+  const title = view.name ? `${view.name} membership` : "Membership";
+  return `${title} of ${name}: ${view.daysPerMonth} days a month for £${view.monthly.total.toFixed(2)} a month, charged to my card automatically each month until I cancel.${minimum} Unused days are lost. Cancelling stops the next payment after the minimum term; months already paid are not refunded.${deposit}`;
 }
 
 router.get("/public/:propertyId", async (req, res) => {
   try {
     const found = await joinable(req.params.propertyId);
-    if (!found) return res.json({ success: true, offer: null });
-    const view = planView(found.plan);
-    const name = listingName(found.listing);
-    res.json({
-      success: true,
-      offer: {
+    if (!found) return res.json({ success: true, offers: [], offer: null });
+    const { plans, listing } = found;
+    const name = listingName(listing);
+    const holders = await placeHolders(listing._id);
+    const offers = plans.filter((plan) => plan.active).map((plan) => {
+      const view = planView(plan);
+      return {
         ...view,
         places: undefined,
         spaceName: name,
-        placesLeft: Math.max(0, view.places - (await placesTaken(found.listing._id))),
+        placesLeft: placesLeft(plan, { plans, holders, units: listing.unitsCount }),
         agreement: agreementText({ view, name }),
-      },
+      };
     });
+    // `offer` is for pages from before a listing could have several.
+    res.json({ success: true, offers, offer: offers[0] });
   } catch (err) {
     console.error("Membership offer error:", err.message);
     res.status(500).json({ error: "Could not load the membership." });
   }
 });
+
+async function dropJoin(membershipId, paymentIntentId) {
+  await stripe.paymentIntents.cancel(paymentIntentId);
+  await Membership.updateOne({ _id: membershipId }, { $set: { status: "ended", endedAt: new Date(), endReason: "not_paid" } });
+}
 
 // Starts (or resumes) joining: returns the card payment for the first month.
 router.post("/join/:propertyId", auth, blockDuringImpersonation, async (req, res) => {
@@ -229,25 +306,34 @@ router.post("/join/:propertyId", auth, blockDuringImpersonation, async (req, res
     if (req.body.agreed !== true) return res.status(400).json({ error: "Please agree to the monthly payment terms." });
     const found = await joinable(req.params.propertyId);
     if (!found) return res.status(404).json({ error: "This membership isn't available." });
-    const { plan, listing } = found;
+    const { plans, listing } = found;
+    const { planId } = req.body;
+    const plan = plans.find((p) => p.active && (!planId || String(p._id) === planId));
+    if (!plan) return res.status(404).json({ error: "This membership isn't available." });
     if (String(listing.host) === req.user.id) return res.status(400).json({ error: "You can't join your own space." });
 
     const existing = await Membership.findOne({ property: listing._id, guest: req.user.id, status: { $ne: "ended" } });
     if (existing?.status === "active") return res.status(400).json({ error: "You're already a member of this space." });
+    let unpaid = null; // the payment of a join they started on another plan
     if (existing) {
       const pi = await stripe.paymentIntents.retrieve(existing.periods[0].paymentIntentId);
-      if (OPEN_INTENT.includes(pi.status)) {
+      if (OPEN_INTENT.includes(pi.status) && planIdOf(existing, plans) !== String(plan._id)) {
+        unpaid = pi;
+      } else if (OPEN_INTENT.includes(pi.status)) {
         return res.json({ success: true, membershipId: existing._id, clientSecret: pi.client_secret, amount: pounds(pi.amount) });
-      }
-      if (pi.status === "succeeded") {
+      } else if (pi.status === "succeeded") {
         await applyPayment(pi);
         return res.status(400).json({ error: "You're already a member of this space." });
+      } else {
+        return res.status(409).json({ error: "Your payment is still being processed. Please check back shortly." });
       }
-      return res.status(409).json({ error: "Your payment is still being processed. Please check back shortly." });
     }
-    if ((await placesTaken(listing._id, req.user.id)) >= plan.places) {
-      return res.status(409).json({ error: "This membership is full." });
-    }
+    const isFull = async (before) =>
+      placesLeft(plan, { plans, holders: await placeHolders(listing._id, req.user.id, before), units: listing.unitsCount }) < 1;
+    if (await isFull()) return res.status(409).json({ error: "This membership is full." });
+    // Cancelled first: if that payment has just gone through, this throws and
+    // they are never charged for two.
+    if (unpaid) await dropJoin(existing._id, unpaid.id);
 
     const view = planView(plan);
     const rate = await resolveCommissionRate("MONTHLY", listing, { termMonths: plan.minimumMonths });
@@ -258,7 +344,9 @@ router.post("/join/:propertyId", auth, blockDuringImpersonation, async (req, res
       property: listing._id,
       host: listing.host,
       guest: req.user.id,
+      plan: plan._id,
       terms: {
+        planName: plan.name,
         daysPerMonth: plan.daysPerMonth,
         weekdays: [...plan.weekdays],
         openTime: plan.openTime,
@@ -292,9 +380,8 @@ router.post("/join/:propertyId", auth, blockDuringImpersonation, async (req, res
     membership.periods[0].paymentIntentId = pi.id;
     await membership.save();
     // Two people joining at once could both have passed the check above.
-    if ((await placesTaken(listing._id, req.user.id, membership._id)) >= plan.places) {
-      await stripe.paymentIntents.cancel(pi.id);
-      await Membership.updateOne({ _id: membership._id }, { $set: { status: "ended", endedAt: new Date(), endReason: "not_paid" } });
+    if (await isFull(membership._id)) {
+      await dropJoin(membership._id, pi.id);
       return res.status(409).json({ error: "This membership is full." });
     }
     res.json({ success: true, membershipId: membership._id, clientSecret: pi.client_secret, amount: pounds(amount) });
@@ -337,6 +424,7 @@ router.get("/mine", auth, async (req, res) => {
         return {
           id: String(m._id),
           spaceName: listingName(m.property) || "Space",
+          planName: m.terms.planName || "",
           status: m.status,
           monthly: pounds(m.pricePence),
           daysPerMonth: m.terms.daysPerMonth,
