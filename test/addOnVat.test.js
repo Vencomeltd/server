@@ -38,6 +38,8 @@ stub("../utils/sendEmail", async () => {});
 require("../models/PlatformSettings").getSettings = async () => ({ commissionBase: "core" });
 const Booking = require("../models/Booking");
 const Property = require("../models/Property");
+// No member has picked a day in these tests (models/MembershipDay, once it is on this branch).
+require("mongoose").Model.find = () => ({ select: async () => [] });
 
 test("a booking charges the ticked add-ons with their VAT", async () => {
   const property = {
