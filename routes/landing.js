@@ -21,7 +21,8 @@ router.get("/links", async (req, res) => {
         .map((p) => ({ name: p.cityName, path: p.path, listingCount: p.listingCount })),
       services: pages
         .filter((p) => p.type === "service")
-        .map((p) => ({ name: p.serviceName, path: p.path })),
+        // listingCount 0 means the page answers 404, so the footer doesn't link it.
+        .map((p) => ({ name: p.serviceName, path: p.path, listingCount: p.listingCount })),
     });
   } catch (err) {
     console.error("Landing links error:", err);
