@@ -102,6 +102,8 @@ const bookingSchema = new mongoose.Schema(
     pricingBreakdown: {
       corePence: Number,
       utilitiesPence: Number,
+      extrasPence: Number,
+      extrasVatPence: Number,
       vatStatus: String,
       vatRatePct: Number,
       vatPence: Number,

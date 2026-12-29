@@ -75,6 +75,7 @@ async function generateInvoicePDF(booking, property, guest, host) {
     const core = bd?.totalPence ? bd.corePence : total;
     const utilities = bd?.totalPence ? bd.utilitiesPence || 0 : 0;
     const vat = bd?.totalPence ? bd.vatPence || 0 : 0;
+    const extras = bd?.totalPence ? bd.extrasPence || 0 : 0;
     const quantity = booking.totalUnits || booking.totalNights || booking.totalHours || 1;
     let y = 177 + partyHeight + 19;
     y = put(`Booking: ${listingName(property) || "Commercial Space"} · ${date(booking.checkIn)} – ${date(booking.checkOut)}`, left, y, width, 9) + 17;
@@ -85,7 +86,7 @@ async function generateInvoicePDF(booking, property, guest, host) {
     y += 18;
     doc.moveTo(left, y).lineTo(right, y).lineWidth(1.2).strokeColor(NAVY).stroke();
 
-    const rows = [["Space hire (core price)", quantity, core], ...(utilities ? [["Utilities", quantity, utilities]] : []), ["Service fee", 1, 0]];
+    const rows = [["Space hire (core price)", quantity, core], ...(utilities ? [["Utilities", quantity, utilities]] : []), ...(extras ? [["Add-ons", 1, extras]] : []), ["Service fee", 1, 0]];
     for (const [label, qty, amount] of rows) {
       y += 12;
       put(label, left + 6, y, 245, 10, "Helvetica", NAVY);
@@ -100,10 +101,10 @@ async function generateInvoicePDF(booking, property, guest, host) {
     const totalX = 315;
     const totalWidth = right - totalX;
     put("Subtotal (ex VAT)", totalX + 6, y, 145, 9, "Helvetica", NAVY);
-    put(money(core + utilities), totalX, y, totalWidth, 9, "Helvetica", NAVY, "right");
+    put(money(core + utilities + extras), totalX, y, totalWidth, 9, "Helvetica", NAVY, "right");
     y += 21;
     if (vat) {
-      put(`VAT at ${bd.vatRatePct}%`, totalX + 6, y, 145, 9, "Helvetica", NAVY);
+      put(bd.extrasVatPence ? "VAT" : `VAT at ${bd.vatRatePct}%`, totalX + 6, y, 145, 9, "Helvetica", NAVY);
       put(money(vat), totalX, y, totalWidth, 9, "Helvetica", NAVY, "right");
       y += 21;
     }

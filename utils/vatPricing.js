@@ -76,7 +76,38 @@ function buildUnitTax({ enteredPence, status, ratePct, utilities }) {
   };
 }
 
+// Add-ons (a listing's extras) each carry their own VAT: { name, price,
+// vatStatus, vatRatePct }, price as the host typed it. One of each is bought
+// per booking. Returns pence net and VAT, and sets the totals on `breakdown`
+// (a result of quote()): the add-ons' VAT joins vatPence, commission is taken
+// on their net price, and a booking without add-ons comes out unchanged.
+function addExtras(breakdown, extras, commissionRate = 0) {
+  let extrasPence = 0;
+  let extrasVatPence = 0;
+  for (const extra of extras || []) {
+    const { netPence, vatPence } = unitPrice({
+      enteredPence: Math.round((Number(extra.price) || 0) * 100),
+      status: VAT_STATUSES.includes(extra.vatStatus) ? extra.vatStatus : "none",
+      ratePct: extra.vatRatePct ?? DEFAULT_VAT_RATE,
+    });
+    extrasPence += netPence;
+    extrasVatPence += vatPence;
+  }
+  if (!extrasPence && !extrasVatPence) return breakdown;
+  const commissionPence = breakdown.commissionPence + Math.round(extrasPence * (Number(commissionRate) || 0));
+  const totalPence = breakdown.totalPence + extrasPence + extrasVatPence;
+  return {
+    ...breakdown,
+    extrasPence,
+    extrasVatPence,
+    vatPence: breakdown.vatPence + extrasVatPence,
+    totalPence,
+    commissionPence,
+    hostPayoutPence: totalPence - commissionPence,
+  };
+}
+
 // pricing.vat key for a booking's pricing type (annual has no VAT settings).
 const TAX_KEY = { HOURLY: "hourly", HALFDAY: "halfDay", DAILY: "daily", WEEKLY: "weekly", MONTHLY: "monthly" };
 
-module.exports = { VAT_STATUSES, DEFAULT_VAT_RATE, unitPrice, quote, buildUnitTax, TAX_KEY };
+module.exports = { addExtras, VAT_STATUSES, DEFAULT_VAT_RATE, unitPrice, quote, buildUnitTax, TAX_KEY };

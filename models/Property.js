@@ -86,7 +86,13 @@ const propertySchema = new mongoose.Schema(
       mirror: { type: Boolean, default: false },
       bathroom: { type: Number, default: 1 },
     },
-    extras: [{ name: String, price: Number }],
+    // price is as the host typed it; vatStatus says whether it includes VAT.
+    extras: [{
+      name: String,
+      price: Number,
+      vatStatus: { type: String, enum: ["excludes", "includes", "none"], default: "none" },
+      vatRatePct: { type: Number, min: 0, max: 100, default: 20 },
+    }],
     cqcDocuments: {
       type: [String],
       default: [],
