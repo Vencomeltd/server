@@ -48,14 +48,19 @@ const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 const makeUserHost = require("../utils/stripeConnect");
 const router = express.Router();
 
-const signAdminToken = async (user) => {
+// signedInAt (seconds) is when the admin entered their password; renewing a
+// session keeps it, so renewals can't go on for ever.
+const signAdminToken = async (user, signedInAt = Math.floor(Date.now() / 1000)) => {
   const settings = await PlatformSettings.getSettings();
   return jwt.sign(
-    { id: user._id, isAdmin: true },
+    { id: user._id, isAdmin: true, signedInAt },
     process.env.JWT_SECRET,
     { expiresIn: `${settings.sessionTimeoutMinutes}m` }
   );
 };
+
+// However active they are, an admin signs in again after this long.
+const MAX_ADMIN_SESSION_SECONDS = 7 * 24 * 60 * 60;
 
 const adminUserPayload = (user) => ({
   _id: user._id,
@@ -148,6 +153,23 @@ router.get("/me", async (req, res) => {
     res.json({ ...(user.toObject ? user.toObject() : user), isAdmin: true, adminRole: req.user.adminRole });
   } catch (err) {
     console.error("Admin me error:", err);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+// A fresh token for an admin who is still working. The session timeout used to
+// run from the moment of signing in, so it cut people off in the middle of
+// something; the panel now calls this while the admin is active, and the timeout
+// only ends a session that has been left alone.
+router.post("/session/renew", async (req, res) => {
+  try {
+    const signedInAt = Number(req.user.signedInAt || req.user.iat) || 0;
+    if (Date.now() / 1000 - signedInAt > MAX_ADMIN_SESSION_SECONDS) {
+      return res.status(403).json({ error: "Please sign in again", code: "session_too_old" });
+    }
+    res.json({ token: await signAdminToken({ _id: req.user.id }, signedInAt) });
+  } catch (err) {
+    console.error("Admin session renew error:", err.message);
     res.status(500).json({ error: "Server error" });
   }
 });
@@ -1078,6 +1100,39 @@ router.get("/properties/counts", async (req, res) => {
   }
 });
 
+// How many rooms each building has, whatever their status, drafts included.
+// (A draft keeps its building's id as text inside formData.)
+async function countRooms(buildingIds) {
+  if (!buildingIds.length) return new Map();
+  const [rooms, drafts] = await Promise.all([
+    Property.aggregate([{ $match: { listingType: "unit", parentBuilding: { $in: buildingIds } } }, { $group: { _id: "$parentBuilding", n: { $sum: 1 } } }]),
+    Draft.aggregate([{ $match: { "formData.listingType": "unit", "formData.parentBuilding": { $in: buildingIds.map(String) } } }, { $group: { _id: "$formData.parentBuilding", n: { $sum: 1 } } }]),
+  ]);
+  const counts = new Map();
+  for (const { _id, n } of [...rooms, ...drafts]) counts.set(String(_id), (counts.get(String(_id)) || 0) + n);
+  return counts;
+}
+
+// GET /properties/:id/rooms -- every room of a building: active, inactive and
+// still in draft (the public listing only returns the active ones).
+router.get("/properties/:id/rooms", async (req, res) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "Invalid building ID" });
+    const [rooms, drafts] = await Promise.all([
+      Property.find({ parentBuilding: req.params.id, listingType: "unit" })
+        .select("title slug isActive moderationStatus pricing unitDetails images coverImage createdAt")
+        .sort({ createdAt: 1 }),
+      Draft.find({ "formData.listingType": "unit", "formData.parentBuilding": req.params.id })
+        .select("title step coverImage createdAt updatedAt")
+        .sort({ createdAt: 1 }),
+    ]);
+    res.json({ rooms, drafts });
+  } catch (err) {
+    console.error("Admin building rooms error:", err);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
 router.get("/properties", async (req, res) => {
   const { page = 1, limit = 20, q, moderationStatus, excludeTest, status, city, noPhotos, vatNotSet, parentBuilding, type } = req.query;
   // type: "building" | "single" | "room" narrows the table (rooms are normally
@@ -1088,7 +1143,9 @@ router.get("/properties", async (req, res) => {
   if (q) {
     const pattern = { $regex: String(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
     const hosts = await User.find({ $or: ["firstName", "lastName", "displayName", "email", "businessVerification.companyName"].map((key) => ({ [key]: pattern })) }).distinct("_id");
-    conditions.push({ $or: ["title", "location.city", "location.neighborhood", "location.address"].map((key) => ({ [key]: pattern })).concat({ host: { $in: hosts } }) });
+    // A room's name finds the building it is in (rooms aren't rows of their own).
+    const buildingIds = type || parentBuilding ? [] : await Property.distinct("parentBuilding", { listingType: "unit", title: pattern });
+    conditions.push({ $or: ["title", "location.city", "location.neighborhood", "location.address"].map((key) => ({ [key]: pattern })).concat({ host: { $in: hosts } }, { _id: { $in: buildingIds } }) });
   }
   if (city) filter["location.city"] = city;
   if (noPhotos === "true") conditions.push({ "images.0": { $exists: false }, $or: [{ coverImage: { $exists: false } }, { coverImage: { $in: [null, ""] } }] });
@@ -1114,7 +1171,8 @@ router.get("/properties", async (req, res) => {
     Property.countDocuments(filter),
     Property.distinct("location.city", excludeTest === "true" ? { host: filter.host } : {}),
   ]);
-  res.json({ properties: properties.map((p) => ({ ...(p.toObject ? p.toObject() : p), displayTitle: listingName(p, "admin") })), total, locations: locations.filter(Boolean).sort(), page: parseInt(page), pages: Math.ceil(total / parseInt(limit)) });
+  const roomCounts = await countRooms(properties.filter((p) => p.listingType === "building").map((p) => p._id));
+  res.json({ properties: properties.map((p) => ({ ...(p.toObject ? p.toObject() : p), displayTitle: listingName(p, "admin"), ...(p.listingType === "building" && { roomCount: roomCounts.get(String(p._id)) || 0 }) })), total, locations: locations.filter(Boolean).sort(), page: parseInt(page), pages: Math.ceil(total / parseInt(limit)) });
 });
 
 // Lists saved-but-unpublished listing drafts across all hosts, oldest
@@ -1123,8 +1181,13 @@ router.get("/properties", async (req, res) => {
 // published the listing (see the draftId fix in POST /properties) can be
 // removed with DELETE below.
 router.get("/drafts", async (req, res) => {
-  const { page = 1, limit = 20, excludeTest } = req.query;
+  const { page = 1, limit = 20, excludeTest, q } = req.query;
   const filter = excludeTest === "true" ? { host: await testHostFilter() } : {};
+  if (q) {
+    const pattern = { $regex: String(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+    const hosts = await User.find({ $or: ["firstName", "lastName", "displayName", "email", "businessVerification.companyName"].map((key) => ({ [key]: pattern })) }).distinct("_id");
+    filter.$or = [{ title: pattern }, { host: { $in: hosts } }];
+  }
   const skip = (parseInt(page) - 1) * parseInt(limit);
   const [drafts, total] = await Promise.all([
     Draft.find(filter)
@@ -1367,7 +1430,7 @@ router.patch("/properties/:id", async (req, res) => {
   const {
     isActive, rejectionReason, title, subcategory, address, city, country, neighborhood,
     description, whatsIncluded, capacity, unitsCount, pricing, discounts, availability,
-    instantBook, rules, listingTerms,
+    instantBook, rules, listingTerms, roomCapacity,
   } = req.body;
 
   const update = {};
@@ -1391,6 +1454,7 @@ router.patch("/properties/:id", async (req, res) => {
   if (description !== undefined) update.description = description;
   if (whatsIncluded !== undefined) update.whatsIncluded = whatsIncluded;
   if (capacity !== undefined) update["features.capacity"] = Number(capacity) || 0;
+  if (Number(roomCapacity) > 0) update["unitDetails.capacity"] = Math.floor(Number(roomCapacity));
   if (unitsCount !== undefined) update.unitsCount = Math.max(1, Number(unitsCount) || 1);
   if (pricing) {
     for (const tier of ["hourly", "daily", "weekly", "monthly", "annual"]) {
@@ -1420,6 +1484,19 @@ router.patch("/properties/:id", async (req, res) => {
   const property = await Property.findOneAndUpdate(filter, update, { new: true })
     .populate("host", "email displayName firstName");
   if (!property) return res.status(404).json({ error: "Property not found" });
+
+  // A building's rooms carry copies of its title and location (same as the
+  // host's own editor, PUT /properties/:id).
+  if (property.listingType === "building" && [title, address, city, country, neighborhood].some((value) => value !== undefined)) {
+    await Property.updateMany(
+      { parentBuilding: property._id, listingType: "unit" },
+      { $set: { parentBuildingTitle: property.title, location: property.toObject().location } }
+    );
+  }
+  // The public page is cached for an hour: without this an edit looked unsaved.
+  for (const key of [property._id, property.slug].filter(Boolean)) {
+    Promise.resolve(redisClient.del(`property:${key}`)).catch((err) => console.error("Listing cache clear failed:", err.message));
+  }
 
   // Rejecting a pending listing (isActive explicitly set to false with a
   // reason) — let the host know why, since the listing otherwise just sits

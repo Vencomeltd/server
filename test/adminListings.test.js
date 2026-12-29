@@ -41,6 +41,8 @@ Property.countDocuments = async (filter) => listings.filter(doc => matches(doc, 
 Property.find = (filter) => query(listings.filter(doc => matches(doc, filter)));
 Draft.countDocuments = async (filter) => drafts.filter(doc => matches(doc, filter)).length;
 Draft.find = (filter) => query(drafts.filter(doc => matches(doc, filter)));
+Property.aggregate = async () => [];
+Draft.aggregate = async () => [];
 Draft.findById = (id) => query(drafts.find(doc => doc._id === id) || null, true);
 const app = express();
 app.use('/admin', require('../routes/admin'));
