@@ -881,6 +881,21 @@ router.get("/verifications", async (req, res) => {
   res.json(users);
 });
 
+// The ID document an applicant uploaded. Admin only (this router), streamed
+// rather than linked, and every look is logged.
+router.get("/verifications/:userId/id-document", async (req, res) => {
+  try {
+    const user = await User.findById(req.params.userId).select("businessVerification.idDocument");
+    const ref = user?.businessVerification?.idDocument;
+    if (!ref) return res.status(404).json({ error: "No ID document on file" });
+    console.log(`[audit] admin ${req.user?.id || "unknown"} opened the ID document of user ${req.params.userId}`);
+    await require("../utils/privateFiles").streamFile(res, ref, `id-document-${req.params.userId}${require("path").extname(ref) || ""}`);
+  } catch (err) {
+    console.error("ID document error:", err.message);
+    if (!res.headersSent) res.status(500).json({ error: "Could not open the document" });
+  }
+});
+
 router.patch("/verifications/:userId", async (req, res) => {
   const { status, notes } = req.body; // status: "verified" | "rejected"
   if (!["verified", "rejected"].includes(status))

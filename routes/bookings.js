@@ -12,6 +12,8 @@ const User = require("../models/User");
 const router = express.Router();
 const multer = require("multer");
 const fs = require("fs");
+const path = require("path");
+const privateFiles = require("../utils/privateFiles");
 const { randomUUID, createHash } = require("crypto");
 const uploadToR2 = require("../utils/uploadService");
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
@@ -1947,12 +1949,11 @@ const cleanupTempFiles = (files) => {
 const uploadFileToR2 = async (
   filePath,
   fileName,
-  contentType,
-  folder = "lease-agreements"
+  contentType
 ) => {
   try {
-    const result = await uploadToR2(filePath, `${folder}/${fileName}`, contentType);
-    return result.location; // Return the full URL
+    // Private storage: the booking keeps a private key, never a public link.
+    return await privateFiles.savePrivate(filePath, "lease-agreements", fileName, contentType);
   } catch (error) {
     console.error(`Error uploading ${fileName} to R2:`, error);
     throw error;
@@ -1965,6 +1966,7 @@ const uploadFileToR2 = async (
 const deleteFileFromR2 = async (fileUrl) => {
   try {
     if (!fileUrl) return;
+    if (privateFiles.isPrivate(fileUrl)) return await privateFiles.deletePrivate(fileUrl);
     const fileName = fileUrl.split("/").pop();
     await uploadToR2.deleteFromR2(fileName);
   } catch (error) {
@@ -2105,11 +2107,8 @@ router.put("/sign-lease/:id", auth, async (req, res) => {
     // signing if this fails -- the signature itself is still captured.
     let leaseDocumentHash = null;
     try {
-      const leaseResponse = await fetch(booking.leaseUrl);
-      if (leaseResponse.ok) {
-        const leaseBuffer = Buffer.from(await leaseResponse.arrayBuffer());
-        leaseDocumentHash = createHash("sha256").update(leaseBuffer).digest("hex");
-      }
+      const leaseBuffer = await privateFiles.readBuffer(booking.leaseUrl);
+      leaseDocumentHash = createHash("sha256").update(leaseBuffer).digest("hex");
     } catch (hashErr) {
       console.error(`Failed to hash lease document for booking ${id}:`, hashErr.message);
     }
@@ -2195,16 +2194,41 @@ router.put("/sign-lease/:id", auth, async (req, res) => {
 });
 
 /**
+ * The lease file itself, streamed to the guest, host or an admin. Lease files
+ * have no public link.
+ * GET /bookings/:id/lease/file
+ */
+router.get("/:id/lease/file", auth, async (req, res) => {
+  try {
+    const booking = await Booking.findById(req.params.id);
+    if (!booking || !booking.leaseUrl || !canSeeLease(booking, req.user)) {
+      return res.status(404).json({ error: "Lease not found" });
+    }
+    const extension = path.extname(booking.leaseUrl.split("?")[0]) || ".pdf";
+    await privateFiles.streamFile(res, booking.leaseUrl, `lease-agreement${extension}`);
+  } catch (err) {
+    console.error("Error streaming lease:", err.message);
+    if (!res.headersSent) res.status(500).json({ error: "Could not open the lease" });
+  }
+});
+
+/**
  * ✅ Get lease agreement details for a booking
  * GET /bookings/:id/lease
  * Used to check lease status and URL
  */
+// A lease is seen only by the guest, the host and admins.
+const canSeeLease = (booking, user) =>
+  user?.isAdmin === true ||
+  String(booking.guest) === String(user?.id) ||
+  String(booking.host) === String(user?.id);
+
 router.get("/:id/lease", auth, async (req, res) => {
   try {
     const { id } = req.params;
 
     const booking = await Booking.findById(id);
-    if (!booking) {
+    if (!booking || !canSeeLease(booking, req.user)) {
       return res.status(404).json({ error: "Booking not found" });
     }
 
