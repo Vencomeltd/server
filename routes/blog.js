@@ -43,7 +43,8 @@ router.get("/:slug", async (req, res) => {
     const blog = await Blog.findOneAndUpdate(
       { slug: req.params.slug, status: "published" },
       { $inc: { views: 1 } },
-      { new: true }
+      // A read isn't an edit: keep updatedAt, which the sitemap reports.
+      { new: true, timestamps: false }
     );
     if (!blog) return res.status(404).json({ error: "Blog not found" });
     res.json({ success: true, blog });

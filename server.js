@@ -365,7 +365,7 @@ app.get("/sitemap.xml", async (req, res) => {
     const Property = require("./models/Property");
     const Category = require("./models/Category");
     const { publicListingFilter } = require("./utils/buildingListings");
-    const { roomSitemapEntries } = require("./utils/roomSitemap");
+    const { sitemapEntries, sitemapXml } = require("./utils/sitemap");
     const { loadLandingIndex } = require("./utils/landing");
     const [properties, rooms, blogs, categories, landingIndex] = await Promise.all([
       Property.find({ isActive: true, ...(await publicListingFilter()) }).select("_id slug updatedAt category categories listingType").lean(),
@@ -379,87 +379,12 @@ app.get("/sitemap.xml", async (req, res) => {
       loadLandingIndex(),
     ]);
 
-    const allowedHosts = allowedOrigins.map((o) => o.replace(/^https?:\/\//, ""));
-    const forwardedHost = req.headers["x-forwarded-host"];
-    const host = allowedHosts.includes(forwardedHost) ? forwardedHost : "www.vencome.com";
-    const baseUrl = `https://${host}`;
-    const staticUrls = [
-      { loc: `${baseUrl}/`, priority: "1.0", changefreq: "daily" },
-      { loc: `${baseUrl}/about`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/contact`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/faq`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/privacy`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/terms-and-conditions`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/cancellation-options`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/careers`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/press`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/partners`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/safety`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/accessibility`, priority: "0.6", changefreq: "monthly" },
-      { loc: `${baseUrl}/help-center`, priority: "0.6", changefreq: "monthly" },
-    ];
-
-    const propertyUrls = properties.map((p) => ({
-      loc: `${baseUrl}/property/${p.slug || p._id}`,
-      priority: "0.8",
-      changefreq: "weekly",
-      lastmod: p.updatedAt ? new Date(p.updatedAt).toISOString().split("T")[0] : undefined,
-    }));
-
-    // Room pages (/property/<building>/<room>): only rooms whose building is in
-    // the public list above, so a hidden, deleted or empty building lists none.
-    const roomUrls = roomSitemapEntries({ buildings: properties, rooms, baseUrl });
-
-    const blogUrls = blogs.map((b) => ({
-      loc: `${baseUrl}/blog/${b.slug}`,
-      priority: "0.7",
-      changefreq: "monthly",
-      lastmod: b.updatedAt ? new Date(b.updatedAt).toISOString().split("T")[0] : undefined,
-    }));
-
-    // Only categories with at least one active listing -- empty ones render
-    // a noindexed "launching soon" page, and listing them here sent Google
-    // mixed signals (sitemap says index, page says noindex). Same match as
-    // GET /categories/:id: singular category field or categories array.
-    const categoryIdsWithListings = new Set();
-    for (const p of properties) {
-      if (p.category) categoryIdsWithListings.add(String(p.category));
-      for (const c of p.categories || []) categoryIdsWithListings.add(String(c));
-    }
-    const categoryUrls = categories.filter((c) => categoryIdsWithListings.has(String(c._id))).map((c) => ({
-      loc: `${baseUrl}/category/${c.slug || c._id}`,
-      priority: "0.7",
-      changefreq: "weekly",
-      lastmod: c.updatedAt ? new Date(c.updatedAt).toISOString().split("T")[0] : undefined,
-    }));
-
-    const landingUrls = [...landingIndex.pages.values()]
-      .filter((p) => p.indexable)
-      .map((p) => ({ loc: `${baseUrl}${p.path}`, priority: "0.7", changefreq: "weekly" }));
-
-    const allUrls = [...staticUrls, ...propertyUrls, ...roomUrls, ...blogUrls, ...categoryUrls, ...landingUrls];
-
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${allUrls
-  .map(
-    (url) => `  <url>
-    <loc>${url.loc}</loc>
-    ${url.lastmod ? `<lastmod>${url.lastmod}</lastmod>` : ""}
-    <changefreq>${url.changefreq}</changefreq>
-    <priority>${url.priority}</priority>
-  </url>`
-  )
-  .join("\n")}
-</urlset>`;
+    const xml = sitemapXml(
+      sitemapEntries({ properties, rooms, blogs, categories, landingPages: [...landingIndex.pages.values()] })
+    );
 
     res.set("Content-Type", "application/xml");
-    // Response body now varies per-domain (baseUrl derived from the request's
-    // forwarded host). Vercel's edge cache keys external rewrites by the
-    // proxied destination URL, not the original incoming domain — since both
-    // vencome.com and vencome.co.uk rewrite to this exact same backend route,
-    // a public cache would let one domain's cached response leak into the
-    // other's. Must stay uncached.
+    // Uncached, so a published or removed listing shows up straight away.
     res.set("Cache-Control", "no-store");
     res.send(xml);
   } catch (err) {
