@@ -98,17 +98,29 @@ async function listEvents(refreshToken) {
   const accessToken = await getAccessToken(refreshToken);
   const timeMin = new Date().toISOString();
   const timeMax = new Date(Date.now() + 2 * 365 * 24 * 60 * 60 * 1000).toISOString();
-  const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${timeMin}&timeMax=${timeMax}&singleEvents=true&maxResults=250`;
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  if (!res.ok) throw new Error(`Google Calendar list events failed: ${res.status}`);
-  const data = await res.json();
-  return (data.items || [])
-    .filter((event) => event.start?.dateTime && event.end?.dateTime)
+  const events = [];
+  let pageToken;
+  do {
+    const params = new URLSearchParams({ timeMin, timeMax, singleEvents: "true", maxResults: "250" });
+    if (pageToken) params.set("pageToken", pageToken);
+    const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) throw new Error(`Google Calendar list events failed: ${res.status}`);
+    const data = await res.json();
+    events.push(...(data.items || []));
+    pageToken = data.nextPageToken;
+  } while (pageToken);
+
+  // All-day events carry `date` (end exclusive) instead of `dateTime`.
+  return events
+    .filter((event) => event.status !== "cancelled" && event.transparency !== "transparent")
     .map((event) => ({
       id: event.id,
-      start: event.start.dateTime,
-      end: event.end.dateTime,
-    }));
+      start: event.start?.dateTime || event.start?.date,
+      end: event.end?.dateTime || event.end?.date,
+    }))
+    .filter((event) => event.start && event.end);
 }
 
 module.exports = {

@@ -25,6 +25,7 @@ const { geocodeAddress } = require("../utils/geocode");
 const { client } = require("../utils/redisClient");
 const { publicHostPopulate, publicListing } = require("../utils/hostName");
 const { NOT_A_FEED } = require("../utils/syncIcal");
+const { isLinkBlock } = require("../utils/calendarBlocks");
 const geoip = require("geoip-lite");
 const { generateUniqueSlug, generateSlug } = require("../utils/slugify");
 
@@ -2369,6 +2370,10 @@ router.patch("/:id/calendar-sync", auth, async (req, res) => {
       return res.status(400).json({ error: NOT_A_FEED });
     }
 
+    // A removed or changed link no longer speaks for the dates it blocked.
+    if (property.icalUrl !== (icalUrl || undefined)) {
+      property.blockedDates = property.blockedDates.filter((b) => !isLinkBlock(b));
+    }
     property.icalUrl = icalUrl || undefined;
     property.icalLastSyncedAt = undefined;
     property.icalLastSyncError = undefined;

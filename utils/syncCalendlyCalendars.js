@@ -16,7 +16,9 @@ module.exports = function setupCalendlyCalendarSync() {
 
       for (const host of hosts) {
         try {
-          const events = await calendlyCalendar.listEvents(host.calendly.refreshToken);
+          const events = await calendlyCalendar.listEvents(host.calendly.refreshToken, (token) =>
+            User.findByIdAndUpdate(host._id, { "calendly.refreshToken": token })
+          );
           const externalBlocks = events.map((event) => ({
             start: event.start,
             end: event.end,

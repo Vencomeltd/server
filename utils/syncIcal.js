@@ -1,5 +1,6 @@
 const ical = require("node-ical");
 const Property = require("../models/Property");
+const { isLinkBlock } = require("./calendarBlocks");
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -46,7 +47,7 @@ async function syncExternalCalendar(propertyId) {
     // Drop old externally-synced blocks and replace with the fresh set —
     // keeps the list accurate if events were moved/deleted on the source calendar.
     property.blockedDates = [
-      ...property.blockedDates.filter((b) => b.reason !== "external"),
+      ...property.blockedDates.filter((b) => !isLinkBlock(b)),
       ...externalBlocks,
     ];
     property.icalLastSyncedAt = new Date();

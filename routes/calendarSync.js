@@ -7,6 +7,7 @@ const outlookCalendar = require("../utils/outlookCalendar");
 const calcomCalendar = require("../utils/calcomCalendar");
 const calendlyCalendar = require("../utils/calendlyCalendar");
 const appleCalendar = require("../utils/appleCalendar");
+const { removeAccountBlocks } = require("../utils/calendarBlocks");
 const router = express.Router();
 
 // GET /calendar/google/connect — returns the Google consent screen URL.
@@ -111,6 +112,7 @@ router.post("/google/disconnect", auth, async (req, res) => {
     await User.findByIdAndUpdate(req.user.id, {
       googleCalendar: { connected: false, refreshToken: null, email: null },
     });
+    await removeAccountBlocks(req.user.id, "google");
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: "Server error" });
@@ -205,6 +207,7 @@ router.post("/outlook/disconnect", auth, async (req, res) => {
     await User.findByIdAndUpdate(req.user.id, {
       outlookCalendar: { connected: false, refreshToken: null, email: null },
     });
+    await removeAccountBlocks(req.user.id, "outlook");
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: "Server error" });
@@ -255,6 +258,7 @@ router.post("/calcom/disconnect", auth, async (req, res) => {
     await User.findByIdAndUpdate(req.user.id, {
       calcom: { connected: false, apiKey: null, username: null },
     });
+    await removeAccountBlocks(req.user.id, "calcom");
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: "Server error" });
@@ -349,6 +353,7 @@ router.post("/calendly/disconnect", auth, async (req, res) => {
     await User.findByIdAndUpdate(req.user.id, {
       calendly: { connected: false, refreshToken: null, email: null },
     });
+    await removeAccountBlocks(req.user.id, "calendly");
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: "Server error" });
@@ -402,6 +407,7 @@ router.post("/apple/disconnect", auth, async (req, res) => {
     await User.findByIdAndUpdate(req.user.id, {
       apple: { connected: false, username: null, password: null },
     });
+    await removeAccountBlocks(req.user.id, "apple");
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: "Server error" });

@@ -16,7 +16,9 @@ module.exports = function setupOutlookCalendarSync() {
 
       for (const host of hosts) {
         try {
-          const events = await outlookCalendar.listEvents(host.outlookCalendar.refreshToken);
+          const events = await outlookCalendar.listEvents(host.outlookCalendar.refreshToken, (token) =>
+            User.findByIdAndUpdate(host._id, { "outlookCalendar.refreshToken": token })
+          );
           const externalBlocks = events.map((event) => ({
             start: event.start,
             end: event.end,

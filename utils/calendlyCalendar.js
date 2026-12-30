@@ -40,7 +40,9 @@ async function exchangeCodeForTokens(code) {
   return res.json(); // { access_token, refresh_token, expires_in, ... }
 }
 
-async function getAccessToken(refreshToken) {
+// Calendly refresh tokens work once: the reply carries the next one, which
+// `saveToken` must store or the following sync is refused.
+async function getAccessToken(refreshToken, saveToken) {
   const res = await fetch(`${AUTH_BASE}/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -53,6 +55,7 @@ async function getAccessToken(refreshToken) {
   });
   if (!res.ok) throw new Error(`Calendly token refresh failed: ${res.status}`);
   const data = await res.json();
+  if (saveToken && data.refresh_token) await saveToken(data.refresh_token);
   return data.access_token;
 }
 
@@ -66,8 +69,8 @@ async function getCurrentUser(accessToken) {
 }
 
 // Rolling 2-year forward window, same as the other pull syncs.
-async function listEvents(refreshToken) {
-  const accessToken = await getAccessToken(refreshToken);
+async function listEvents(refreshToken, saveToken) {
+  const accessToken = await getAccessToken(refreshToken, saveToken);
   const user = await getCurrentUser(accessToken);
   if (!user?.uri) throw new Error("Couldn't resolve Calendly user");
 
@@ -81,12 +84,16 @@ async function listEvents(refreshToken) {
     count: "100",
   });
 
-  const res = await fetch(`${API_BASE}/scheduled_events?${params.toString()}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) throw new Error(`Calendly list events failed: ${res.status}`);
-  const data = await res.json();
-  return (data.collection || [])
+  const events = [];
+  let url = `${API_BASE}/scheduled_events?${params.toString()}`;
+  while (url) {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) throw new Error(`Calendly list events failed: ${res.status}`);
+    const data = await res.json();
+    events.push(...(data.collection || []));
+    url = data.pagination?.next_page;
+  }
+  return events
     .filter((event) => event.start_time && event.end_time)
     .map((event) => ({
       id: event.uri.split("/").pop(),
