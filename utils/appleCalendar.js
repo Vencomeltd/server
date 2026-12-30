@@ -5,7 +5,7 @@
 // Apple-documented way for third-party apps to access iCloud CalDAV/CardDAV.
 // Pull-only, same reasoning as Cal.com/Calendly (see utils/calcomCalendar.js).
 const { DAVClient } = require("tsdav");
-const ical = require("node-ical");
+const { blocksFromIcs } = require("./syncIcal");
 
 const ICLOUD_CALDAV_URL = "https://caldav.icloud.com";
 
@@ -51,15 +51,8 @@ async function listEvents(username, password) {
     for (const obj of objects) {
       if (!obj.data) continue;
       try {
-        const parsed = ical.sync.parseICS(obj.data);
-        for (const item of Object.values(parsed)) {
-          if (item.type === "VEVENT" && item.start && item.end) {
-            allEvents.push({
-              id: item.uid || obj.url,
-              start: item.start,
-              end: item.end,
-            });
-          }
+        for (const block of blocksFromIcs(obj.data)) {
+          allEvents.push({ id: block.externalEventId || obj.url, start: block.start, end: block.end });
         }
       } catch (_) {
         // Skip any single malformed calendar object rather than failing the whole sync.

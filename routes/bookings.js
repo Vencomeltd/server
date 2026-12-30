@@ -27,7 +27,8 @@ const { cancelUnpaidBookings } = require("../utils/bookingHold");
 const MembershipDay = require("../models/MembershipDay");
 const { londonDate } = require("../utils/londonDay");
 const { sendSeriesDecisionEmail, breakdownRows, openingHoursRows } = require("../utils/bookingNotifications");
-const { renderEmail, blocks: emailBlocks } = require("../utils/emailTemplates");
+const { renderEmail, escapeHtml, blocks: emailBlocks } = require("../utils/emailTemplates");
+const { readBookingReason } = require("../utils/bookingReason");
 const { recurringDays, ukDay, ukMinutes } = require("../utils/recurrence");
 const { quote: quotePrice, addExtras, TAX_KEY } = require("../utils/vatPricing");
 const PlatformSettings = require("../models/PlatformSettings");
@@ -156,6 +157,7 @@ async function createBooking({
   pricingUnit,
   extras,
   licensePdfUrl,
+  reason,
   groupId,
   lease,
   activity,
@@ -544,6 +546,7 @@ async function createBooking({
     checkOut: checkOutDate,
     unitIndex: assignedUnit,
     guests: guests || 1,
+    reason,
     extras: selectedExtras,
     totalPrice,
     platformFee,
@@ -667,6 +670,12 @@ router.post(
     const { propertyId, checkIn, checkOut, guests, pricingUnit, activity, agreedToTerms } = req.body;
     const guestId = req.user.id;
 
+    const { reason, error: reasonError } = readBookingReason(req.body.reason);
+    if (reasonError) {
+      if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      return res.status(400).json({ error: reasonError });
+    }
+
     // 1. Find property
     const property = await Property.findOne({ _id: propertyId }).populate(
       "host"
@@ -727,6 +736,7 @@ router.post(
         pricingUnit,
         extras,
         licensePdfUrl,
+        reason,
         activity,
       });
       return res.status(result.status).json(result.body);
@@ -758,6 +768,8 @@ const seriesDateLabel = (date) =>
 router.post("/group", auth, async (req, res) => {
   const { propertyId, dates, guests, pricingUnit, activity, agreedToTerms, recurrence } = req.body;
   const guestId = req.user.id;
+  const { reason, error: reasonError } = readBookingReason(req.body.reason);
+  if (reasonError) return res.status(400).json({ error: reasonError });
 
   if (!Array.isArray(dates) || dates.length < 2 || dates.length > MAX_SERIES_DATES) {
     return res.status(400).json({ error: `A series needs between 2 and ${MAX_SERIES_DATES} dates.` });
@@ -793,7 +805,7 @@ router.post("/group", auth, async (req, res) => {
     }
 
     groupId = randomUUID();
-    const result = await createSeries({ guestId, propertyId, guests, pricingUnit, activity, extras: [] }, ranges, groupId);
+    const result = await createSeries({ guestId, propertyId, guests, pricingUnit, activity, extras: [], reason }, ranges, groupId);
     if (result.error) return res.status(result.status).json(result.error);
     res.status(201).json({ groupId, bookings: result.bookings });
   } catch (err) {
@@ -850,6 +862,8 @@ router.post("/lease", auth, async (req, res) => {
   const months = Number(req.body.months);
   const start = new Date(startDate);
   if (isNaN(start)) return res.status(400).json({ error: "Invalid start date" });
+  const { reason, error: reasonError } = readBookingReason(req.body.reason);
+  if (reasonError) return res.status(400).json({ error: reasonError });
 
   let groupId;
   try {
@@ -867,7 +881,7 @@ router.post("/lease", auth, async (req, res) => {
     const ranges = Array.from({ length: months }, (_, i) => ({ checkIn: addMonths(start, i), checkOut: addMonths(start, i + 1) }));
     groupId = randomUUID();
     const result = await createSeries(
-      { guestId: req.user.id, propertyId, guests, pricingUnit: "month", extras: [] },
+      { guestId: req.user.id, propertyId, guests, pricingUnit: "month", extras: [], reason },
       ranges,
       groupId,
       (index) => ({ lease: { months, minimumMonths, index: index + 1 } })
@@ -1387,6 +1401,7 @@ router.get("/:id/quick-action", async (req, res) => {
       body: `
         <p>${listingName(booking.property) || "This space"}<br>
         ${new Date(booking.checkIn).toLocaleDateString()} – ${new Date(booking.checkOut).toLocaleDateString()}</p>
+        ${booking.reason ? `<p>Reason for booking: ${escapeHtml(booking.reason)}</p>` : ""}
         <form method="POST" action="/api/bookings/${booking._id}/quick-action">
           <input type="hidden" name="token" value="${token}">
           <input type="hidden" name="action" value="${action}">

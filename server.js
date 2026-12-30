@@ -340,6 +340,7 @@ app.use("/api/geocode", geocodeRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/verification", verificationRoutes);
 app.use("/api/drafts", draftRoutes);
+app.use("/api/qualifications", require("./routes/qualifications"));
 app.use("/api/admin/claims", require("./routes/adminClaims"));
 app.use("/api/admin/leases", require("./routes/adminLeases"));
 app.use("/api/admin/memberships", require("./routes/adminMemberships"));

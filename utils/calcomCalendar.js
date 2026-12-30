@@ -9,30 +9,37 @@
 // existing Cal.com bookings and blocks those dates on VenCome availability.
 // It does not push VenCome bookings out to Cal.com.
 
-const API_BASE = "https://api.cal.com/v1";
+const API_BASE = "https://api.cal.com/v2";
+
+const headers = (apiKey, version) => ({ Authorization: `Bearer ${apiKey}`, "cal-api-version": version });
 
 async function verifyApiKey(apiKey) {
-  const res = await fetch(`${API_BASE}/me?apiKey=${encodeURIComponent(apiKey)}`);
+  const res = await fetch(`${API_BASE}/me`, { headers: headers(apiKey, "2024-08-13") });
   if (!res.ok) throw new Error("Invalid Cal.com API key");
   const data = await res.json();
-  return data.user || null; // { id, username, email, ... }
+  return data.data || null; // { id, username, email, ... }
 }
 
-// Rolling 2-year forward window, same as the Google/Outlook pull syncs.
+// Every upcoming booking, a page at a time.
 async function listBookings(apiKey) {
-  const params = new URLSearchParams({
-    apiKey,
-    status: "upcoming",
-  });
-  const res = await fetch(`${API_BASE}/bookings?${params.toString()}`);
-  if (!res.ok) throw new Error(`Cal.com list bookings failed: ${res.status}`);
-  const data = await res.json();
-  return (data.bookings || [])
-    .filter((booking) => booking.startTime && booking.endTime)
+  const bookings = [];
+  let cursor;
+  do {
+    const params = new URLSearchParams({ status: "upcoming", limit: "100" });
+    if (cursor) params.set("cursor", cursor);
+    const res = await fetch(`${API_BASE}/bookings?${params}`, { headers: headers(apiKey, "2026-05-01") });
+    if (!res.ok) throw new Error(`Cal.com list bookings failed: ${res.status}`);
+    const data = await res.json();
+    bookings.push(...(data.data || []));
+    cursor = data.pagination?.hasMore ? data.pagination.nextCursor : null;
+  } while (cursor);
+
+  return bookings
+    .filter((booking) => booking.start && booking.end)
     .map((booking) => ({
-      id: String(booking.id || booking.uid),
-      start: booking.startTime,
-      end: booking.endTime,
+      id: String(booking.uid || booking.id),
+      start: booking.start,
+      end: booking.end,
     }));
 }
 

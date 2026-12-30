@@ -21,6 +21,8 @@ const bookingSchema = new mongoose.Schema(
     // totalUnits below, which counts pricing periods, not physical units.
     unitIndex: { type: Number, default: null },
     guests: { type: Number, default: 1 },
+    // What the guest is booking the space for, in their own words.
+    reason: { type: String, maxlength: 200 },
     totalPrice: { type: Number, required: true },
     totalNights: Number,
     totalHours: Number,

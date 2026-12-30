@@ -5,6 +5,7 @@ const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { adminAuth, requireAdminRole } = require("../middleware/auth");
+const { deleteQualificationsOf } = require("../utils/qualifications");
 const User = require("../models/User");
 const Conversation = require("../models/Conversation");
 const Message = require("../models/Message");
@@ -830,6 +831,7 @@ router.delete("/users/:id", async (req, res) => {
     }
 
     await User.findByIdAndDelete(userId);
+    await deleteQualificationsOf(userId);
     res.json({ success: true, message: "User deleted" });
   } catch (err) {
     console.error("Admin delete user error:", err);

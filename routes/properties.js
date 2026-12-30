@@ -24,6 +24,9 @@ const sendEmail = require("../utils/sendEmail");
 const { geocodeAddress } = require("../utils/geocode");
 const { client } = require("../utils/redisClient");
 const { publicHostPopulate, publicListing } = require("../utils/hostName");
+const syncExternalCalendar = require("../utils/syncIcal");
+const { NOT_A_FEED, feedUrl } = syncExternalCalendar;
+const { isLinkBlock } = require("../utils/calendarBlocks");
 const geoip = require("geoip-lite");
 const { generateUniqueSlug, generateSlug } = require("../utils/slugify");
 
@@ -419,7 +422,7 @@ const createListingHandler = async (req, res) => {
       // Optional iCal feed URL set during creation (same field the
       // PropertyAvailability/EditSpace pages patch later) -- validated the
       // same way as that PATCH route.
-      const icalUrl = req.body.icalUrl && String(req.body.icalUrl).trim();
+      const icalUrl = req.body.icalUrl && feedUrl(req.body.icalUrl);
       if (icalUrl && !/^https?:\/\//i.test(icalUrl)) {
         return res.status(400).json({ error: "iCal URL must start with http:// or https://" });
       }
@@ -724,6 +727,8 @@ const createListingHandler = async (req, res) => {
       });
 
       const savedProperty = await property.save();
+      // Not awaited: a slow calendar must not hold up publishing.
+      if (icalUrl) syncExternalCalendar(savedProperty._id).catch(() => {});
 
       // Retire the draft this listing was published from -- previously this
       // only happened via a best-effort DELETE call from the client after
@@ -745,7 +750,8 @@ const createListingHandler = async (req, res) => {
       // "new space" emails, and it never makes someone a host.
       if (isUnit) {
         const room = roomPayload(savedProperty, building);
-        return res.status(201).json({ success: true, message: "Room created successfully", property: room, unit: room, membership });
+        const own = withCalendarLink(room, savedProperty, { requesterId: req.user.id });
+        return res.status(201).json({ success: true, message: "Room created successfully", property: own, unit: own, membership });
       }
 
       // Notify admins of new listing (not when an admin just published it
@@ -1476,6 +1482,15 @@ async function visibleRoom(unit, { requesterId, requesterIsAdmin }) {
   return roomPayload(unit, building);
 }
 
+// The calendar fields, for the listing's own host and admins only (the model
+// leaves them out of JSON).
+function withCalendarLink(payload, source, { requesterId, requesterIsAdmin }) {
+  const isOwner = Boolean(requesterId) && String(source.host?._id || source.host) === requesterId;
+  if (!isOwner && !requesterIsAdmin) return payload;
+  const json = typeof payload.toJSON === "function" ? payload.toJSON() : payload;
+  return { ...json, icalUrl: source.icalUrl, icalLastSyncError: source.icalLastSyncError };
+}
+
 const isObjectId = (value) => /^[0-9a-fA-F]{24}$/.test(String(value));
 
 // ✅ Get a room by its building's and its own slug (or ids): the room as a
@@ -1495,7 +1510,7 @@ router.get("/:buildingId/rooms/:roomId", async (req, res) => {
     );
     const payload = room && (await visibleRoom(room, requester));
     if (!payload) return res.status(404).json({ error: "Property not found" });
-    res.json({ success: true, property: payload, cached: false });
+    res.json({ success: true, property: withCalendarLink(payload, room, requester), cached: false });
   } catch (err) {
     console.error("Error fetching room:", err);
     res.status(500).json({ error: "Server error", details: err.message });
@@ -1514,9 +1529,14 @@ router.get("/:id", async (req, res) => {
     // served from it -- caching it risks handing it to the next anonymous
     // visitor who hits the same URL. Cache hits are skipped entirely for
     // inactive listings and only re-populated below when active.
+    // Its host and admins always read the database: the cached copy has no
+    // calendar link.
     const cached = await client.get(`property:${propertyId}`);
-    if (cached) {
-      const cachedProperty = JSON.parse(cached);
+    const cachedHost = cached && JSON.parse(cached).host;
+    const ownCached = Boolean(requesterId) && String(cachedHost?._id || cachedHost) === requesterId;
+    if (cached && !ownCached && !requesterIsAdmin) {
+      // Copies cached before the link was hidden still carry it.
+      const { icalUrl, icalLastSyncError, ...cachedProperty } = JSON.parse(cached);
       // Units are never cached: their reply depends on the building's state.
       if (cachedProperty.isActive && cachedProperty.listingType !== "unit") {
         const publicProperty = publicListing(cachedProperty);
@@ -1557,7 +1577,7 @@ router.get("/:id", async (req, res) => {
     if (property.listingType === "unit") {
       const payload = await visibleRoom(property, requester);
       if (!payload) return res.status(404).json({ error: "Property not found" });
-      return res.json({ success: true, property: payload, cached: false });
+      return res.json({ success: true, property: withCalendarLink(payload, property, requester), cached: false });
     }
 
     // A building is hidden from the public until it has at least one active
@@ -1581,7 +1601,11 @@ router.get("/:id", async (req, res) => {
 
     res.json({
       success: true,
-      property: buildingDetail ? { ...property.toJSON(), ...buildingDetail } : property,
+      property: withCalendarLink(
+        buildingDetail ? { ...property.toJSON(), ...buildingDetail } : property,
+        property,
+        requester
+      ),
       cached: false,
     });
   } catch (err) {
@@ -2358,15 +2382,30 @@ router.patch("/:id/calendar-sync", auth, async (req, res) => {
       return res.status(403).json({ error: "Unauthorized: You are not the host of this property" });
     }
 
-    const { icalUrl } = req.body;
+    const icalUrl = req.body.icalUrl && feedUrl(req.body.icalUrl);
     if (icalUrl && !/^https?:\/\//i.test(icalUrl)) {
       return res.status(400).json({ error: "Calendar URL must start with http:// or https://" });
     }
+    if (icalUrl && /\.html?($|[?#])/i.test(icalUrl)) {
+      return res.status(400).json({ error: NOT_A_FEED });
+    }
 
+    // A removed or changed link no longer speaks for the dates it blocked.
+    if (property.icalUrl !== (icalUrl || undefined)) {
+      property.blockedDates = property.blockedDates.filter((b) => !isLinkBlock(b));
+    }
     property.icalUrl = icalUrl || undefined;
     property.icalLastSyncedAt = undefined;
     property.icalLastSyncError = undefined;
     await property.save();
+
+    // Block the dates now rather than at the next six-hourly run, and tell the
+    // host straight away if the link does not work.
+    let syncError;
+    if (icalUrl) await syncExternalCalendar(property._id).catch((err) => { syncError = err.message; });
+    await client.del(`property:${req.params.id}`);
+    if (property.slug) await client.del(`property:${property.slug}`);
+    if (syncError) return res.status(400).json({ error: syncError });
 
     res.json({ success: true, icalUrl: property.icalUrl });
   } catch (err) {
@@ -2387,7 +2426,6 @@ router.post("/:id/calendar-sync/run", auth, async (req, res) => {
       return res.status(400).json({ error: "No calendar URL connected for this listing" });
     }
 
-    const syncExternalCalendar = require("../utils/syncIcal");
     const result = await syncExternalCalendar(property._id);
     await client.del(`property:${req.params.id}`);
     if (property.slug) await client.del(`property:${property.slug}`);

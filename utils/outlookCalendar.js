@@ -42,7 +42,9 @@ async function exchangeCodeForTokens(code) {
   return res.json(); // { access_token, refresh_token, expires_in, ... }
 }
 
-async function getAccessToken(refreshToken) {
+// Microsoft replaces the refresh token as it is used; `saveToken` keeps the
+// new one so the connection does not lapse.
+async function getAccessToken(refreshToken, saveToken) {
   const res = await fetch(`${AUTH_BASE}/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -56,6 +58,7 @@ async function getAccessToken(refreshToken) {
   });
   if (!res.ok) throw new Error(`Microsoft token refresh failed: ${res.status}`);
   const data = await res.json();
+  if (saveToken && data.refresh_token) await saveToken(data.refresh_token);
   return data.access_token;
 }
 
@@ -98,23 +101,27 @@ async function deleteEvent(refreshToken, eventId) {
 }
 
 // Rolling 2-year forward window, same as the Google Calendar pull sync.
-async function listEvents(refreshToken) {
-  const accessToken = await getAccessToken(refreshToken);
+async function listEvents(refreshToken, saveToken) {
+  const accessToken = await getAccessToken(refreshToken, saveToken);
   const start = new Date().toISOString();
   const end = new Date(Date.now() + 2 * 365 * 24 * 60 * 60 * 1000).toISOString();
-  const url = `${GRAPH_BASE}/me/calendarView?startDateTime=${start}&endDateTime=${end}&$top=250`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}`, Prefer: 'outlook.timezone="UTC"' },
-  });
-  if (!res.ok) throw new Error(`Outlook list events failed: ${res.status}`);
-  const data = await res.json();
-  return (data.value || [])
+  let url = `${GRAPH_BASE}/me/calendarView?startDateTime=${start}&endDateTime=${end}&$top=250`;
+  const events = [];
+  while (url) {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}`, Prefer: 'outlook.timezone="UTC"' },
+    });
+    if (!res.ok) throw new Error(`Outlook list events failed: ${res.status}`);
+    const data = await res.json();
+    events.push(...(data.value || []));
+    url = data["@odata.nextLink"];
+  }
+  // Asked for in UTC, but sent without the Z.
+  const utc = (time) => (/(Z|[+-]\d\d:\d\d)$/.test(time) ? time : `${time}Z`);
+  return events
+    .filter((event) => !event.isCancelled && event.showAs !== "free")
     .filter((event) => event.start?.dateTime && event.end?.dateTime)
-    .map((event) => ({
-      id: event.id,
-      start: event.start.dateTime,
-      end: event.end.dateTime,
-    }));
+    .map((event) => ({ id: event.id, start: utc(event.start.dateTime), end: utc(event.end.dateTime) }));
 }
 
 module.exports = {
