@@ -41,6 +41,7 @@ const {
 } = require("../utils/buildingListings");
 const { MAX_IMPORT_ROWS, planRoomImport, summarise: summariseImport } = require("../utils/roomImport");
 const { listingName } = require("../utils/listingName");
+const { applySpecialRates } = require("../utils/specialRates");
 
 // minBookingHours from the listing editor: a whole number of hours, 0-24
 // (0 = no minimum). Returns undefined when not sent, null when invalid.
@@ -308,6 +309,16 @@ const createListingHandler = async (req, res) => {
         // so every discount toggle a host set was silently discarded.
         if (req.body.discounts) {
           pricing.discounts = JSON.parse(req.body.discounts);
+        }
+        const ratesError = applySpecialRates(pricing);
+        if (ratesError) {
+          cleanupTempFiles([
+            ...(req.files?.images || []),
+            ...(req.files?.cqcDocuments || []),
+            ...(req.files?.leaseFile || []),
+            ...(req.files?.video || []),
+          ]);
+          return res.status(400).json({ error: ratesError });
         }
         bookingSettings = JSON.parse(req.body.bookingSettings || "{}");
         blockedDates = req.body.blockedDates
@@ -2056,6 +2067,9 @@ const updateListingHandler = async (req, res) => {
       }
     }
 
+    // The cover has to be one of the listing's own photos.
+    if (req.body.coverImage && property.images.includes(req.body.coverImage)) property.coverImage = req.body.coverImage;
+
     if (title) property.title = title;
     if (description) property.description = description;
     if (req.body.whatsIncluded !== undefined) {
@@ -2088,6 +2102,9 @@ const updateListingHandler = async (req, res) => {
         amenities: features.amenities ?? existingFeatures.amenities ?? [],
         houseRules: features.houseRules ?? existingFeatures.houseRules ?? "",
       };
+      for (const key of ["wifi", "restrooms", "sizeSQM", "seatCapacity"]) {
+        if (features[key] !== undefined) property.features[key] = features[key];
+      }
       property.markModified("features");
     }
     if (extras) property.extras = extras;
@@ -2096,7 +2113,7 @@ const updateListingHandler = async (req, res) => {
       // document itself must not be carried over.)
       const savedVat = property.pricing?.vat;
       const nextPricing = applyVatSettings(pricing, savedVat?.toObject ? savedVat.toObject() : savedVat);
-      const pricingError = isUnit && roomPricingError(nextPricing);
+      const pricingError = applySpecialRates(nextPricing, property.pricing) || (isUnit && roomPricingError(nextPricing));
       if (pricingError) {
         cleanupTempFiles([...(req.files?.images || []), ...(req.files?.video || [])]);
         return res.status(400).json({ error: pricingError });

@@ -33,9 +33,11 @@ const { quote: quotePrice, addExtras, TAX_KEY } = require("../utils/vatPricing")
 const PlatformSettings = require("../models/PlatformSettings");
 const {
   calculateDailyPriceWithBreakdown,
+  findActivity,
   calculateHourlyPriceWithBreakdown,
   resolveDayHours,
 } = require("../utils/pricing");
+const { DEFAULT_BLOCK_HOURS } = require("../utils/specialRates");
 const { resolveCommissionRate } = require("../utils/commission");
 const { PAYMENTS_CONFIG, isPaymentsV2Enabled } = require("../config/payments");
 const { getRefundTier } = require("../utils/paymentsV2/amounts");
@@ -156,6 +158,7 @@ async function createBooking({
   licensePdfUrl,
   groupId,
   lease,
+  activity,
   dryRun,
 }) {
   // The checks below were written inside the route handler; this stand-in
@@ -310,7 +313,9 @@ async function createBooking({
   // silently skip this check entirely for those listings.
   const dayWindow = resolveDayHours(checkInDate, property.availability);
 
-  if (effectivePricingType === "HOURLY" && dayWindow && dayWindow.openTime && dayWindow.closeTime) {
+  const flexibleHalfDay = effectivePricingType === "HALFDAY" && property.pricing.halfDayMode === "flexible";
+
+  if ((effectivePricingType === "HOURLY" || flexibleHalfDay) && dayWindow && dayWindow.openTime && dayWindow.closeTime) {
     const { openTime, closeTime } = dayWindow;
     const [openH, openM] = openTime.split(":").map(Number);
     const [closeH, closeM] = closeTime.split(":").map(Number);
@@ -322,7 +327,9 @@ async function createBooking({
     const openMinutes = openH * 60 + openM;
     const closeMinutes = closeH * 60 + closeM;
 
-    if (checkInMinutes < openMinutes || checkOutMinutes > closeMinutes) {
+    // A flexible half day can start late enough to run past midnight.
+    const pastMidnight = flexibleHalfDay && ukDay(checkInDate) !== ukDay(checkOutDate);
+    if (checkInMinutes < openMinutes || checkOutMinutes > closeMinutes || pastMidnight) {
       return res.status(409).json({
         error: `This space is only available between ${openTime} and ${closeTime}`,
       });
@@ -335,6 +342,7 @@ async function createBooking({
   let totalHours = 0;
   let totalUnits = 0;
   let priceBreakdown = [];
+  const chosenActivity = effectivePricingType === "HOURLY" && activity ? findActivity(property.pricing, activity) : undefined;
 
   const pricingType = property.pricing.pricingType || "DAILY";
   // dailyPrice, hourlyPrice, and effectivePricingType are already
@@ -361,14 +369,17 @@ async function createBooking({
     if (hourlyPrice <= 0) {
       return res.status(400).json({ error: "Hourly price not configured for this space" });
     }
+    if (activity && !chosenActivity) {
+      return res.status(400).json({ error: "This space no longer offers that activity price. Please refresh the page and choose again." });
+    }
     totalHours = Math.ceil(diffHours * 10) / 10;
     totalUnits = totalHours;
     {
       const hourlyResult = calculateHourlyPriceWithBreakdown(
         checkInDate,
         totalHours,
-        hourlyPrice,
-        property.pricing.customDayPricing
+        property.pricing,
+        chosenActivity?.name
       );
       totalPrice = hourlyResult.totalPrice;
       priceBreakdown = hourlyResult.breakdown;
@@ -385,7 +396,12 @@ async function createBooking({
       [hours.amStart, hours.amEnd],
       [hours.pmStart, hours.pmEnd],
     ].some(([start, end]) => ukMinutes(checkInDate) === minutes(start) && ukMinutes(checkOutDate) === minutes(end) && minutes(start) < minutes(end));
-    if (!isSlot) {
+    if (flexibleHalfDay) {
+      const length = property.pricing.halfDayLength || DEFAULT_BLOCK_HOURS;
+      if (diffHours !== length) {
+        return res.status(400).json({ error: `Please choose a start time for your ${length} hours` });
+      }
+    } else if (!isSlot) {
       return res.status(400).json({ error: "Please choose the morning or the afternoon half day" });
     }
     totalUnits = 1;
@@ -567,6 +583,7 @@ async function createBooking({
       }[effectivePricingType]
     ),
     totalUnits,
+    activity: chosenActivity?.name,
     // Only HOURLY/DAILY populate this (see calculation above) --
     // WEEKLY/MONTHLY/ANNUAL bookings span all 7 days regardless of
     // start day, so day-of-week variance isn't meaningful for them.
@@ -647,7 +664,7 @@ router.post(
   },
   async (req, res) => {
     const extras = JSON.parse(req.body.extras || "[]");
-    const { propertyId, checkIn, checkOut, guests, pricingUnit, agreedToTerms } = req.body;
+    const { propertyId, checkIn, checkOut, guests, pricingUnit, activity, agreedToTerms } = req.body;
     const guestId = req.user.id;
 
     // 1. Find property
@@ -710,6 +727,7 @@ router.post(
         pricingUnit,
         extras,
         licensePdfUrl,
+        activity,
       });
       return res.status(result.status).json(result.body);
     } catch (err) {
@@ -738,7 +756,7 @@ const seriesDateLabel = (date) =>
   });
 
 router.post("/group", auth, async (req, res) => {
-  const { propertyId, dates, guests, pricingUnit, agreedToTerms, recurrence } = req.body;
+  const { propertyId, dates, guests, pricingUnit, activity, agreedToTerms, recurrence } = req.body;
   const guestId = req.user.id;
 
   if (!Array.isArray(dates) || dates.length < 2 || dates.length > MAX_SERIES_DATES) {
@@ -775,7 +793,7 @@ router.post("/group", auth, async (req, res) => {
     }
 
     groupId = randomUUID();
-    const result = await createSeries({ guestId, propertyId, guests, pricingUnit, extras: [] }, ranges, groupId);
+    const result = await createSeries({ guestId, propertyId, guests, pricingUnit, activity, extras: [] }, ranges, groupId);
     if (result.error) return res.status(result.status).json(result.error);
     res.status(201).json({ groupId, bookings: result.bookings });
   } catch (err) {
