@@ -39,6 +39,7 @@ const {
   resolveDayHours,
 } = require("../utils/pricing");
 const { DEFAULT_BLOCK_HOURS } = require("../utils/specialRates");
+const { slotBookings } = require("../utils/weeklySlots");
 const { resolveCommissionRate } = require("../utils/commission");
 const { PAYMENTS_CONFIG, isPaymentsV2Enabled } = require("../config/payments");
 const { getRefundTier } = require("../utils/paymentsV2/amounts");
@@ -161,6 +162,9 @@ async function createBooking({
   groupId,
   lease,
   activity,
+  // Set only by POST /weekly-slot: the slot's name and this date's share of
+  // the week's price. Never taken from a request body.
+  slot,
   dryRun,
 }) {
   // The checks below were written inside the route handler; this stand-in
@@ -288,7 +292,11 @@ async function createBooking({
 
   // Use explicit pricingUnit from frontend if provided,
   // otherwise fall back to auto-detection
+  if (pricingUnit === "slot" && !slot) {
+    return res.status(400).json({ error: "Weekly slots are booked from the slot list on the listing" });
+  }
   const effectivePricingType = (() => {
+    if (slot) return "SLOT";
     if (pricingUnit === "hour") return "HOURLY";
     if (pricingUnit === "halfday") return "HALFDAY";
     if (pricingUnit === "day") return "DAILY";
@@ -409,6 +417,10 @@ async function createBooking({
     totalUnits = 1;
     totalPrice = halfDayPrice;
 
+  } else if (effectivePricingType === "SLOT") {
+    totalUnits = 1;
+    totalPrice = slot.price;
+
   } else if (effectivePricingType === "DAILY") {
     if (dailyPrice <= 0) {
       return res.status(400).json({ error: "Daily price not configured for this space" });
@@ -483,7 +495,8 @@ async function createBooking({
 
   // 8. Apply discounts
   let discount = 0;
-  if (property.pricing.pricingType === "DAILY") {
+  // A weekly slot's price is the host's flat figure: no daily discounts.
+  if (property.pricing.pricingType === "DAILY" && !slot) {
     if (property.pricing.discounts?.newListing)
       discount += totalPrice * 0.2;
     // "Booking within a few days of arrival" -- 48h is the common
@@ -523,7 +536,7 @@ async function createBooking({
   const pricingBreakdown = addExtras(quotePrice({
     corePence: Math.round(totalPrice * 100),
     quantity: totalUnits,
-    tax: property.pricing?.vat?.[TAX_KEY[effectivePricingType]],
+    tax: slot ? slot.tax : property.pricing?.vat?.[TAX_KEY[effectivePricingType]],
     commissionRate,
     commissionBase,
   }), selectedExtras, commissionRate);
@@ -583,10 +596,12 @@ async function createBooking({
         WEEKLY: "week",
         MONTHLY: "month",
         ANNUAL: "year",
+        SLOT: "slot",
       }[effectivePricingType]
     ),
     totalUnits,
     activity: chosenActivity?.name,
+    slotName: slot?.name,
     // Only HOURLY/DAILY populate this (see calculation above) --
     // WEEKLY/MONTHLY/ANNUAL bookings span all 7 days regardless of
     // start day, so day-of-week variance isn't meaningful for them.
@@ -811,6 +826,40 @@ router.post("/group", auth, async (req, res) => {
   } catch (err) {
     if (groupId) await cancelUnpaidBookings({ groupId }).catch(() => {});
     console.error("Series booking failed:", err.message, err.stack);
+    res.status(500).json({ error: "Could not create these bookings" });
+  }
+});
+
+// Whole weeks of one weekly performance slot. The dates and prices come from
+// the listing, never from the request; paid together like any series.
+router.post("/weekly-slot", auth, async (req, res) => {
+  const { propertyId, slot, startDate, weeks, guests, agreedToTerms } = req.body;
+  const { reason, error: reasonError } = readBookingReason(req.body.reason);
+  if (reasonError) return res.status(400).json({ error: reasonError });
+
+  let groupId;
+  try {
+    const property = await Property.findById(propertyId).select("listingTerms pricing");
+    if (!property) return res.status(404).json({ error: "Property not found or unavailable" });
+    if (property.listingTerms?.trim() && String(agreedToTerms) !== "true") {
+      return res.status(400).json({ error: "You must agree to the host's listing terms before booking." });
+    }
+    const { ranges, prices, tax, error } = slotBookings(property.pricing, { slot, startDate, weeks });
+    if (error) return res.status(400).json({ error });
+    if (ranges[0].checkIn < new Date()) return res.status(400).json({ error: "Cannot book in the past" });
+
+    groupId = randomUUID();
+    const result = await createSeries(
+      { guestId: req.user.id, propertyId, guests, pricingUnit: "slot", extras: [], reason },
+      ranges,
+      groupId,
+      (index) => ({ slot: { name: slot, price: prices[index], tax } })
+    );
+    if (result.error) return res.status(result.status).json(result.error);
+    res.status(201).json({ groupId, bookings: result.bookings });
+  } catch (err) {
+    if (groupId) await cancelUnpaidBookings({ groupId }).catch(() => {});
+    console.error("Weekly slot booking failed:", err.message, err.stack);
     res.status(500).json({ error: "Could not create these bookings" });
   }
 });

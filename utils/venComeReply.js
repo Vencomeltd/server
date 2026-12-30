@@ -25,6 +25,7 @@ function priceLine(pricing = {}) {
     }
     parts.push(part);
   }
+  if (pricing.weeklySlots?.slots?.length) parts.push("weekly performance slots (see the listing)");
   return parts.join(", ");
 }
 

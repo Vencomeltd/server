@@ -185,6 +185,25 @@ const propertySchema = new mongoose.Schema(
         ],
         default: undefined,
       },
+      // Weekly performance slots sold in whole weeks, e.g. Early 19:00-20:00,
+      // Tuesday to Sunday, a flat price per week -- utils/weeklySlots.js.
+      weeklySlots: {
+        type: {
+          days: [{ type: Number, min: 0, max: 6 }],
+          vatStatus: String,
+          vatRatePct: Number,
+          slots: [
+            {
+              _id: false,
+              name: { type: String, trim: true, maxlength: 40, required: true },
+              times: [{ _id: false, start: String, end: String }],
+              enteredPence: Number,
+              price: { type: Number, min: 0, required: true },
+            },
+          ],
+        },
+        default: undefined,
+      },
       // Graduated/stepped WEEKLY pricing -- e.g. £80/week for the first 8
       // weeks, then £100/week after. Only applies to WEEKLY bookings (a
       // host's most common ask); the base `weekly` rate above still covers
