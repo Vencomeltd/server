@@ -10,7 +10,7 @@ const sendEmail = require("./sendEmail");
 const sendSMS = require("./sendSMS");
 const { PAYMENTS_CONFIG } = require("../config/payments");
 const { resolveDayHours } = require("./pricing");
-const { renderEmail, blocks } = require("./emailTemplates");
+const { renderEmail, escapeHtml, blocks } = require("./emailTemplates");
 
 // The space's opening hours for each booked day (UK dates), as table rows.
 // More than two weeks of days is shown as the weekly pattern instead.
@@ -116,6 +116,11 @@ function breakdownRows(bookings) {
     sum("vatPence") ? row(sum("extrasVatPence") ? "VAT" : `VAT at ${parts[0].vatRatePct}%`, sum("vatPence")) : "",
   ].join("");
 }
+
+// What the guest said they are booking the space for (host emails only).
+const reasonRow = (booking) => booking.reason
+  ? `<tr><td style="padding: 6px 0; color: #666;">Reason for booking</td><td style="padding: 6px 0; text-align: right; font-weight: 600;">${escapeHtml(booking.reason)}</td></tr>`
+  : "";
 
 // A lease's later months, charged one by one before each starts.
 function leaseRows(bookings) {
@@ -269,7 +274,7 @@ async function sendBookingCreatedNotifications(booking, property, guestUser, hos
         spaceName: listingName(property),
         details: detailsTable(`
                   <tr><td style="padding: 6px 0; color: #666;">Property</td><td style="padding: 6px 0; text-align: right; font-weight: 600;">${listingName(property)}</td></tr>
-                  <tr><td style="padding: 6px 0; color: #666;">Guest</td><td style="padding: 6px 0; text-align: right; font-weight: 600;">${guestDisplayName}</td></tr>${dateRows(dates)}${breakdownRows(charged)}${leaseRows(dates)}
+                  <tr><td style="padding: 6px 0; color: #666;">Guest</td><td style="padding: 6px 0; text-align: right; font-weight: 600;">${guestDisplayName}</td></tr>${reasonRow(booking)}${dateRows(dates)}${breakdownRows(charged)}${leaseRows(dates)}
                   <tr><td style="padding: 6px 0; color: #666;">Total</td><td style="padding: 6px 0; text-align: right; font-weight: 600;">£${totalPrice}</td></tr>`),
         actionButtons: booking.hostActionToken
           ? `<div style="text-align: center; margin: 24px 0;">
@@ -310,7 +315,7 @@ async function sendBookingCreatedNotifications(booking, property, guestUser, hos
                   <tr>
                     <td style="padding: 6px 0; color: #666;">Guest</td>
                     <td style="padding: 6px 0; text-align: right; font-weight: 600;">${guestDisplayName}</td>
-                  </tr>${dateRows(dates)}${breakdownRows(charged)}${leaseRows(dates)}
+                  </tr>${reasonRow(booking)}${dateRows(dates)}${breakdownRows(charged)}${leaseRows(dates)}
                   <tr>
                     <td style="padding: 6px 0; color: #666;">Total</td>
                     <td style="padding: 6px 0; text-align: right; font-weight: 600;">£${totalPrice}</td>

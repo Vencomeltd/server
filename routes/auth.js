@@ -3,6 +3,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { renderEmail, blocks } = require("../utils/emailTemplates");
 const crypto = require("crypto");
+const { deleteQualificationsOf } = require("../utils/qualifications");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const Booking = require("../models/Booking");
@@ -611,6 +612,7 @@ router.delete("/account", auth, async (req, res) => {
     }
 
     await User.findByIdAndDelete(userId);
+    await deleteQualificationsOf(userId);
     await redisClient.del(`refresh:${userId}`);
     res.json({ message: "Account deleted successfully" });
   } catch {

@@ -4,6 +4,7 @@ const User = require("../models/User");
 const Booking = require("../models/Booking");
 const Property = require("../models/Property");
 const Review = require("../models/Review");
+const Qualification = require("../models/Qualification");
 const auth = require("../middleware/auth");
 const multer = require("multer");
 const uploadToR2 = require("../utils/uploadService");
@@ -101,7 +102,7 @@ router.get("/export-data", auth, async (req, res) => {
   try {
     const userId = req.user.id;
 
-    const [user, bookingsAsGuest, bookingsAsHost, properties, reviewsGiven, reviewsReceived] =
+    const [user, bookingsAsGuest, bookingsAsHost, properties, reviewsGiven, reviewsReceived, qualifications] =
       await Promise.all([
         User.findById(userId).select("-password").lean(),
         Booking.find({ guest: userId }).lean(),
@@ -109,6 +110,7 @@ router.get("/export-data", auth, async (req, res) => {
         Property.find({ host: userId }).lean(),
         Review.find({ guest: userId }).lean(),
         Review.find({ host: userId }).lean(),
+        Qualification.find({ user: userId }).select("title fileName createdAt").lean(),
       ]);
 
     if (!user) return res.status(404).json({ error: "User not found" });
@@ -121,6 +123,7 @@ router.get("/export-data", auth, async (req, res) => {
       properties,
       reviewsGiven,
       reviewsReceived,
+      qualifications,
     };
 
     res.setHeader(
