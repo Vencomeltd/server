@@ -1020,3 +1020,26 @@ test("the calendar link reaches the listing's host and admins, never anyone else
   assert.equal(await read(HOST), listing.icalUrl);
   assert.equal(await read(ADMIN), listing.icalUrl);
 });
+
+test("saving a calendar link syncs it at once, and a webcal link is read over https", async (t) => {
+  const listing = seed({ listingType: "single" });
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  let feed = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:1", "DTSTART:20990105T100000Z", "DTEND:20990105T110000Z", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (String(url).startsWith("http://127.0.0.1")) return realFetch(url, options);
+    asked.push(String(url));
+    return { ok: true, text: async () => feed };
+  });
+  const save = () => call("PATCH", `/properties/${listing._id}/calendar-sync`, { user: HOST, body: { icalUrl: "webcal://calendar.example.test/a.ics" } });
+
+  const good = await save();
+  assert.equal(good.status, 200, JSON.stringify(good.body));
+  assert.deepEqual(asked, ["https://calendar.example.test/a.ics"]);
+  assert.equal(store.get(String(listing._id)).blockedDates.length, 1);
+
+  feed = "<html></html>";
+  const bad = await save();
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /not a calendar feed/);
+});

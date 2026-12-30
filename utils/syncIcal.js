@@ -31,6 +31,9 @@ function blocksFromIcs(text, now = new Date()) {
     }));
 }
 
+// Apple hands out shared calendars as webcal:// links, which are https feeds.
+const feedUrl = (url) => String(url || "").trim().replace(/^webcal:\/\//i, "https://");
+
 // One-way sync: pulls events from a host's external calendar (Google Calendar,
 // Outlook, Apple iCal, Calendly, Cal.com — anything that exposes an .ics feed)
 // and blocks those dates on the VenCome listing. Safe to run repeatedly:
@@ -40,7 +43,7 @@ async function syncExternalCalendar(propertyId) {
   if (!property || !property.icalUrl) return { synced: 0 };
 
   try {
-    const response = await fetch(property.icalUrl, { signal: AbortSignal.timeout(30000) });
+    const response = await fetch(feedUrl(property.icalUrl), { signal: AbortSignal.timeout(30000) });
     if (!response.ok) throw new Error(`The calendar link answered with error ${response.status}`);
     const externalBlocks = blocksFromIcs(await response.text());
 
@@ -65,3 +68,4 @@ async function syncExternalCalendar(propertyId) {
 module.exports = syncExternalCalendar;
 module.exports.blocksFromIcs = blocksFromIcs;
 module.exports.NOT_A_FEED = NOT_A_FEED;
+module.exports.feedUrl = feedUrl;

@@ -116,6 +116,10 @@ const propertySchema = new mongoose.Schema(
       halfDayHours: {
         amStart: String, amEnd: String, pmStart: String, pmEnd: String,
       },
+      // "slots" (or unset): the guest picks the morning or the afternoon above.
+      // "flexible": any start time, for halfDayLength hours.
+      halfDayMode: { type: String, enum: ["slots", "flexible"] },
+      halfDayLength: { type: Number, min: 1, max: 12 },
       // Office-style lease: the monthly price, but booked for at least this
       // many months and paid month by month (routes/bookings.js POST /lease).
       // Unset = no minimum, monthly bookings are paid upfront as before.
@@ -137,20 +141,49 @@ const propertySchema = new mongoose.Schema(
         // a fixed platform-wide rate, hosts set their own rate for this one.
         extendedHours: { type: Number, default: 0, min: 0, max: 100 },
       },
-      // Optional per-day-of-week rate overrides for HOURLY/DAILY pricing
-      // only (a week/month/year-long stay spans all 7 days regardless of
+      // Optional per-day-of-week rate overrides for DAILY pricing (a
+      // week/month/year-long stay spans all 7 days regardless of
       // start day, so day-of-week variance doesn't apply to those tiers).
       // day: 0=Sunday..6=Saturday (matches JS Date.getDay()). A day not
-      // present here falls back to the base weekdayPrice/daily or
-      // hourlyPrice/hourly rate.
+      // present here falls back to the base weekdayPrice/daily rate.
+      // enteredPence is what the host typed; rate is ex VAT.
+      // Also used for HOURLY on listings with no hourlyDayPricing.
       customDayPricing: {
         type: [
           {
             day: { type: Number, min: 0, max: 6, required: true },
             rate: { type: Number, min: 0, required: true },
+            enteredPence: Number,
           },
         ],
         default: [],
+      },
+      // The same for HOURLY pricing. Unset (not empty) on listings last saved
+      // when hourly and daily shared customDayPricing -- see
+      // utils/pricing.js resolveHourlyRate.
+      hourlyDayPricing: {
+        type: [
+          {
+            day: { type: Number, min: 0, max: 6, required: true },
+            rate: { type: Number, min: 0, required: true },
+            enteredPence: Number,
+          },
+        ],
+        default: undefined,
+      },
+      // Hourly rates for named uses of the space, e.g. filming or rehearsal.
+      // weekendRate (Sat/Sun) is optional. Guests who pick none pay the base.
+      activityRates: {
+        type: [
+          {
+            name: { type: String, trim: true, maxlength: 40, required: true },
+            rate: { type: Number, min: 0, required: true },
+            enteredPence: Number,
+            weekendRate: { type: Number, min: 0 },
+            weekendEnteredPence: Number,
+          },
+        ],
+        default: undefined,
       },
       // Graduated/stepped WEEKLY pricing -- e.g. £80/week for the first 8
       // weeks, then £100/week after. Only applies to WEEKLY bookings (a

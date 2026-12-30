@@ -67,8 +67,17 @@ function bookingDateLabel(booking) {
 const seriesTotal = (bookings) => Math.round(bookings.reduce((sum, b) => sum + (b.totalPrice || 0), 0) * 100) / 100;
 
 // Check-in/check-out rows for one booking, or one "Dates" row listing every
-// date of a series.
+// date of a series, then the activity the guest chose, if any.
 function dateRows(bookings) {
+  const { activity } = bookings[0];
+  return `${dateOnlyRows(bookings)}${activity ? `
+                  <tr>
+                    <td style="padding: 6px 0; color: #666;">Booked for</td>
+                    <td style="padding: 6px 0; text-align: right; font-weight: 600;">${escapeHtml(activity)}</td>
+                  </tr>` : ""}`;
+}
+
+function dateOnlyRows(bookings) {
   const cell = 'style="padding: 6px 0; text-align: right; font-weight: 600;"';
   const label = 'style="padding: 6px 0; color: #666;"';
   if (bookings[0].lease?.months) {

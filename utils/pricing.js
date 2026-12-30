@@ -82,17 +82,38 @@ module.exports.calculateDailyPriceWithBreakdown = function (
   return { totalPrice, breakdown };
 };
 
+// The weekday (0=Sunday..6=Saturday) people in the UK see, so a Saturday slot
+// is a Saturday whatever timezone the server or the browser is in.
+const ukWeekday = (date) =>
+  ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "short" }).format(date)
+  );
+
+const findActivity = (pricing, name) =>
+  (pricing?.activityRates || []).find((a) => a.name.toLowerCase() === String(name || "").trim().toLowerCase());
+module.exports.findActivity = findActivity;
+
+// The hourly rate for a slot starting at `date`. A named activity ("Filming")
+// has its own rate, and optionally a weekend (Sat/Sun) one. Otherwise it is the
+// base rate with any day override. Listings saved before hourlyDayPricing
+// existed kept one list of day rates for hourly and daily: customDayPricing.
+module.exports.resolveHourlyRate = function (pricing, date, activityName) {
+  const day = ukWeekday(date);
+  const activity = findActivity(pricing, activityName);
+  if (activity) {
+    return (day === 0 || day === 6) && activity.weekendRate > 0 ? activity.weekendRate : activity.rate;
+  }
+  const overrides = pricing.hourlyDayPricing || pricing.customDayPricing || [];
+  const override = overrides.find((d) => d.day === day);
+  return override ? override.rate : Number(pricing.hourlyPrice) || Number(pricing.hourly) || 0;
+};
+
 // HOURLY pricing: a single slot is billed as one lump sum for its whole
 // duration (not split per calendar day even if it happens to cross
 // midnight), so this looks up just the check-in date's day-of-week rather
 // than looping like the DAILY case.
-module.exports.calculateHourlyPriceWithBreakdown = function (
-  checkInDate,
-  totalHours,
-  baseRate,
-  customDayPricing
-) {
-  const rate = resolveDayRate(checkInDate, baseRate, customDayPricing);
+module.exports.calculateHourlyPriceWithBreakdown = function (checkInDate, totalHours, pricing, activityName) {
+  const rate = module.exports.resolveHourlyRate(pricing, checkInDate, activityName);
   const totalPrice = Math.round(totalHours * rate * 100) / 100;
   return { totalPrice, breakdown: [{ date: checkInDate, rate }] };
 };

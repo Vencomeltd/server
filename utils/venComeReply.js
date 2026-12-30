@@ -20,6 +20,9 @@ function priceLine(pricing = {}) {
     if (tax?.status === "excludes") part += " plus VAT";
     if (tax?.status === "includes") part = `${pounds(tax.grossPence / 100)} ${label} including VAT`;
     if (unit === "monthly" && pricing.minimumTermMonths) part += ` (minimum ${pricing.minimumTermMonths} months)`;
+    if (unit === "hourly" && (pricing.hourlyDayPricing?.length || pricing.activityRates?.length)) {
+      part += " (some days or activities are priced differently, see the listing)";
+    }
     parts.push(part);
   }
   return parts.join(", ");

@@ -24,7 +24,8 @@ const sendEmail = require("../utils/sendEmail");
 const { geocodeAddress } = require("../utils/geocode");
 const { client } = require("../utils/redisClient");
 const { publicHostPopulate, publicListing } = require("../utils/hostName");
-const { NOT_A_FEED } = require("../utils/syncIcal");
+const syncExternalCalendar = require("../utils/syncIcal");
+const { NOT_A_FEED, feedUrl } = syncExternalCalendar;
 const { isLinkBlock } = require("../utils/calendarBlocks");
 const geoip = require("geoip-lite");
 const { generateUniqueSlug, generateSlug } = require("../utils/slugify");
@@ -43,6 +44,7 @@ const {
 } = require("../utils/buildingListings");
 const { MAX_IMPORT_ROWS, planRoomImport, summarise: summariseImport } = require("../utils/roomImport");
 const { listingName } = require("../utils/listingName");
+const { applySpecialRates } = require("../utils/specialRates");
 
 // minBookingHours from the listing editor: a whole number of hours, 0-24
 // (0 = no minimum). Returns undefined when not sent, null when invalid.
@@ -311,6 +313,16 @@ const createListingHandler = async (req, res) => {
         if (req.body.discounts) {
           pricing.discounts = JSON.parse(req.body.discounts);
         }
+        const ratesError = applySpecialRates(pricing);
+        if (ratesError) {
+          cleanupTempFiles([
+            ...(req.files?.images || []),
+            ...(req.files?.cqcDocuments || []),
+            ...(req.files?.leaseFile || []),
+            ...(req.files?.video || []),
+          ]);
+          return res.status(400).json({ error: ratesError });
+        }
         bookingSettings = JSON.parse(req.body.bookingSettings || "{}");
         blockedDates = req.body.blockedDates
           ? JSON.parse(req.body.blockedDates)
@@ -410,7 +422,7 @@ const createListingHandler = async (req, res) => {
       // Optional iCal feed URL set during creation (same field the
       // PropertyAvailability/EditSpace pages patch later) -- validated the
       // same way as that PATCH route.
-      const icalUrl = req.body.icalUrl && String(req.body.icalUrl).trim();
+      const icalUrl = req.body.icalUrl && feedUrl(req.body.icalUrl);
       if (icalUrl && !/^https?:\/\//i.test(icalUrl)) {
         return res.status(400).json({ error: "iCal URL must start with http:// or https://" });
       }
@@ -715,6 +727,8 @@ const createListingHandler = async (req, res) => {
       });
 
       const savedProperty = await property.save();
+      // Not awaited: a slow calendar must not hold up publishing.
+      if (icalUrl) syncExternalCalendar(savedProperty._id).catch(() => {});
 
       // Retire the draft this listing was published from -- previously this
       // only happened via a best-effort DELETE call from the client after
@@ -2077,6 +2091,9 @@ const updateListingHandler = async (req, res) => {
       }
     }
 
+    // The cover has to be one of the listing's own photos.
+    if (req.body.coverImage && property.images.includes(req.body.coverImage)) property.coverImage = req.body.coverImage;
+
     if (title) property.title = title;
     if (description) property.description = description;
     if (req.body.whatsIncluded !== undefined) {
@@ -2109,6 +2126,9 @@ const updateListingHandler = async (req, res) => {
         amenities: features.amenities ?? existingFeatures.amenities ?? [],
         houseRules: features.houseRules ?? existingFeatures.houseRules ?? "",
       };
+      for (const key of ["wifi", "restrooms", "sizeSQM", "seatCapacity"]) {
+        if (features[key] !== undefined) property.features[key] = features[key];
+      }
       property.markModified("features");
     }
     if (extras) property.extras = extras;
@@ -2117,7 +2137,7 @@ const updateListingHandler = async (req, res) => {
       // document itself must not be carried over.)
       const savedVat = property.pricing?.vat;
       const nextPricing = applyVatSettings(pricing, savedVat?.toObject ? savedVat.toObject() : savedVat);
-      const pricingError = isUnit && roomPricingError(nextPricing);
+      const pricingError = applySpecialRates(nextPricing, property.pricing) || (isUnit && roomPricingError(nextPricing));
       if (pricingError) {
         cleanupTempFiles([...(req.files?.images || []), ...(req.files?.video || [])]);
         return res.status(400).json({ error: pricingError });
@@ -2362,7 +2382,7 @@ router.patch("/:id/calendar-sync", auth, async (req, res) => {
       return res.status(403).json({ error: "Unauthorized: You are not the host of this property" });
     }
 
-    const { icalUrl } = req.body;
+    const icalUrl = req.body.icalUrl && feedUrl(req.body.icalUrl);
     if (icalUrl && !/^https?:\/\//i.test(icalUrl)) {
       return res.status(400).json({ error: "Calendar URL must start with http:// or https://" });
     }
@@ -2378,6 +2398,14 @@ router.patch("/:id/calendar-sync", auth, async (req, res) => {
     property.icalLastSyncedAt = undefined;
     property.icalLastSyncError = undefined;
     await property.save();
+
+    // Block the dates now rather than at the next six-hourly run, and tell the
+    // host straight away if the link does not work.
+    let syncError;
+    if (icalUrl) await syncExternalCalendar(property._id).catch((err) => { syncError = err.message; });
+    await client.del(`property:${req.params.id}`);
+    if (property.slug) await client.del(`property:${property.slug}`);
+    if (syncError) return res.status(400).json({ error: syncError });
 
     res.json({ success: true, icalUrl: property.icalUrl });
   } catch (err) {
@@ -2398,7 +2426,6 @@ router.post("/:id/calendar-sync/run", auth, async (req, res) => {
       return res.status(400).json({ error: "No calendar URL connected for this listing" });
     }
 
-    const syncExternalCalendar = require("../utils/syncIcal");
     const result = await syncExternalCalendar(property._id);
     await client.del(`property:${req.params.id}`);
     if (property.slug) await client.del(`property:${property.slug}`);

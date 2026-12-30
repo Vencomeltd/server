@@ -35,6 +35,9 @@ const bookingSchema = new mongoose.Schema(
     // daily/hourly (which totalNights/totalHours alone could already cover).
     pricingUnit: { type: String, enum: ["hour", "halfday", "day", "week", "month", "year"] },
     totalUnits: Number,
+    // The activity price the guest chose (Property.pricing.activityRates), as
+    // named when they booked. Unset = the space's standard hourly price.
+    activity: String,
     // Per-day rate breakdown for HOURLY/DAILY bookings on a listing with
     // customDayPricing active — only populated when the rate actually
     // varied across the booking (see routes/bookings.js). Lets the receipt
