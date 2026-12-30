@@ -35,6 +35,12 @@ client.get = async (key) => cache.get(key) ?? null;
 client.setEx = async (key, _ttl, value) => { cache.set(key, value); };
 client.del = async (key) => { cache.delete(key); };
 
+// Publishing a listing with a calendar link syncs it in the background. Outside
+// addresses answer at once here, so that sync cannot finish during a later test.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, options) =>
+  String(url).startsWith("http://127.0.0.1") ? realFetch(url, options) : { ok: false, status: 404 };
+
 const Property = require("../models/Property");
 const User = require("../models/User");
 const Conversation = require("../models/Conversation");
@@ -1023,11 +1029,11 @@ test("the calendar link reaches the listing's host and admins, never anyone else
 
 test("saving a calendar link syncs it at once, and a webcal link is read over https", async (t) => {
   const listing = seed({ listingType: "single" });
-  const realFetch = globalThis.fetch;
+  const passThrough = globalThis.fetch;
   const asked = [];
   let feed = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:1", "DTSTART:20990105T100000Z", "DTEND:20990105T110000Z", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    if (String(url).startsWith("http://127.0.0.1")) return realFetch(url, options);
+    if (String(url).startsWith("http://127.0.0.1")) return passThrough(url, options);
     asked.push(String(url));
     return { ok: true, text: async () => feed };
   });
