@@ -376,4 +376,14 @@ propertySchema.index({ rating: -1 });
 propertySchema.index({ createdAt: -1 });
 propertySchema.index({ parentBuilding: 1, roomSlug: 1 });
 
+// A host's calendar feed link opens their private calendar, so it is left out
+// of every JSON reply. The routes for the listing's own host add it back.
+propertySchema.set("toJSON", {
+  transform: (doc, ret) => {
+    delete ret.icalUrl;
+    delete ret.icalLastSyncError;
+    return ret;
+  },
+});
+
 module.exports = mongoose.model("Property", propertySchema);

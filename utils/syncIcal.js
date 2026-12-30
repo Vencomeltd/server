@@ -1,6 +1,35 @@
 const ical = require("node-ical");
 const Property = require("../models/Property");
 
+const DAY = 24 * 60 * 60 * 1000;
+
+const NOT_A_FEED =
+  "That link is not a calendar feed. Use the link ending in .ics (in Outlook: Publish a calendar, then copy the ICS link).";
+
+// The busy times in an .ics feed. A repeating event becomes one block per
+// occurrence, from yesterday to two years ahead.
+function blocksFromIcs(text, now = new Date()) {
+  if (!text.includes("BEGIN:VCALENDAR")) throw new Error(NOT_A_FEED);
+
+  const from = new Date(now.getTime() - DAY);
+  const to = new Date(now.getTime() + 730 * DAY);
+
+  return Object.values(ical.sync.parseICS(text))
+    .filter((event) => event.type === "VEVENT" && event.start)
+    .flatMap((event) =>
+      event.rrule
+        ? ical.expandRecurringEvent(event, { from, to, expandOngoing: true })
+        : [{ start: event.start, end: event.end, event }]
+    )
+    .filter(({ end, event }) => end && event.status !== "CANCELLED" && event.transparency !== "TRANSPARENT")
+    .map(({ start, end, event }) => ({
+      start,
+      end,
+      reason: "external",
+      externalEventId: event.uid,
+    }));
+}
+
 // One-way sync: pulls events from a host's external calendar (Google Calendar,
 // Outlook, Apple iCal, Calendly, Cal.com — anything that exposes an .ics feed)
 // and blocks those dates on the VenCome listing. Safe to run repeatedly:
@@ -10,16 +39,9 @@ async function syncExternalCalendar(propertyId) {
   if (!property || !property.icalUrl) return { synced: 0 };
 
   try {
-    const events = await ical.fromURL(property.icalUrl);
-
-    const externalBlocks = Object.values(events)
-      .filter((event) => event.type === "VEVENT" && event.start && event.end)
-      .map((event) => ({
-        start: event.start,
-        end: event.end,
-        reason: "external",
-        externalEventId: event.uid,
-      }));
+    const response = await fetch(property.icalUrl, { signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw new Error(`The calendar link answered with error ${response.status}`);
+    const externalBlocks = blocksFromIcs(await response.text());
 
     // Drop old externally-synced blocks and replace with the fresh set —
     // keeps the list accurate if events were moved/deleted on the source calendar.
@@ -40,3 +62,5 @@ async function syncExternalCalendar(propertyId) {
 }
 
 module.exports = syncExternalCalendar;
+module.exports.blocksFromIcs = blocksFromIcs;
+module.exports.NOT_A_FEED = NOT_A_FEED;

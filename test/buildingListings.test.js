@@ -1006,3 +1006,17 @@ test("import: one row failing to save does not stop the others", async () => {
     Property.prototype.save = realSave;
   }
 });
+
+test("the calendar link reaches the listing's host and admins, never anyone else", async () => {
+  const listing = seed({ listingType: "single", icalUrl: "https://synthetic.example.test/private.ics" });
+  const read = async (userId) => {
+    const { body } = await call("GET", `/properties/${listing._id}`, { token: userId });
+    return body.property.icalUrl;
+  };
+  assert.equal(await read(), undefined);
+  assert.equal(await read(GUEST), undefined);
+  assert.equal(await read(HOST), listing.icalUrl);
+  assert.equal(await read(), undefined); // served from the cache now
+  assert.equal(await read(HOST), listing.icalUrl);
+  assert.equal(await read(ADMIN), listing.icalUrl);
+});
