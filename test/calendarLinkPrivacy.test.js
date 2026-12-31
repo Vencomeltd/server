@@ -29,6 +29,7 @@ test("landing pages do not ask the database for the calendar link", async (t) =>
   assert.equal(res.status, 200, await res.text());
   assert.match(selected, /-icalUrl/);
   assert.match(selected, /-icalLastSyncError/);
+  assert.match(selected, /-leaseAgreement/);
 });
 
 test("a building's card does not carry its calendar link", async (t) => {

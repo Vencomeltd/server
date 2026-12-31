@@ -10,6 +10,7 @@ const { adminAuth, requireAdminRole } = require("../middleware/auth");
 const Document = require("../models/Document");
 const DocumentFolder = require("../models/DocumentFolder");
 const storage = require("../utils/documentStorage");
+const { isPrivate, isLeaseRef, streamFile } = require("../utils/privateFiles");
 const { listUploads, fileName, KINDS } = require("../utils/uploadsIndex");
 const { Readable } = require("stream");
 
@@ -62,8 +63,21 @@ router.get("/uploads", async (req, res) => {
 
 // GET /uploads/download?url=... -- one of the site's own files, as a download
 // under its display name. Only files in this site's storage: any other address
-// is refused, so this can't be used to fetch arbitrary links.
+// is refused, so this can't be used to fetch arbitrary links. A lease in private
+// storage is asked for by its key.
 router.get("/uploads/download", async (req, res) => {
+  const ref = req.query.url;
+  if (isPrivate(ref)) {
+    if (!isLeaseRef(ref)) return res.status(400).json({ error: "That isn't a file stored by this site" });
+    try {
+      audit(req, `downloaded lease ${fileName(ref)}`);
+      return await streamFile(res, ref, fileName(ref));
+    } catch (err) {
+      console.error("Download lease error:", err.message);
+      if (!res.headersSent) res.status(502).json({ error: "Couldn't fetch the file" });
+      return;
+    }
+  }
   let target;
   try {
     target = new URL(String(req.query.url || ""));

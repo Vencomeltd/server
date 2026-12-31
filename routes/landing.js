@@ -76,7 +76,7 @@ router.get("/", async (req, res) => {
       // Listing cards never show a calendar; blockedDates can be huge. A lean
       // result skips the model's toJSON, so the private calendar link has to
       // be left out here.
-      .select("-__v -blockedDates -icalUrl -icalLastSyncError")
+      .select("-__v -blockedDates -icalUrl -icalLastSyncError -leaseAgreement")
       .lean();
     const byId = new Map(docs.map((d) => [String(d._id), d]));
     const listings = await attachBuildingStats(result.listingIds.map((id) => byId.get(id)).filter(Boolean));

@@ -410,11 +410,13 @@ propertySchema.index({ createdAt: -1 });
 propertySchema.index({ parentBuilding: 1, roomSlug: 1 });
 
 // A host's calendar feed link opens their private calendar, so it is left out
-// of every JSON reply. The routes for the listing's own host add it back.
+// of every JSON reply, and so is the private lease file's reference. The routes
+// for the listing's own host add them back.
 propertySchema.set("toJSON", {
   transform: (doc, ret) => {
     delete ret.icalUrl;
     delete ret.icalLastSyncError;
+    delete ret.leaseAgreement;
     return ret;
   },
 });
