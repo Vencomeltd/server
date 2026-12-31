@@ -39,6 +39,8 @@ storage.getFile = async (key) => {
   opened.push(key);
   return { body: Readable.from([Buffer.from("LEASE-BYTES")]), contentType: "application/pdf", length: 11 };
 };
+let put = [];
+storage.putFile = async (key, buffer, type) => { put.push({ key, type, text: buffer.toString() }); };
 const realFetch = globalThis.fetch;
 let outside = [];
 globalThis.fetch = async (url, options) => {
@@ -79,10 +81,11 @@ const app = express();
 app.use(express.json());
 app.use("/properties", require("../routes/properties"));
 app.use("/documents", require("../routes/adminDocuments"));
+app.use("/upload", require("../routes/upload"));
 const server = app.listen(0, "127.0.0.1");
 const ready = new Promise((resolve) => server.on("listening", resolve));
 test.after(() => server.close());
-test.beforeEach(() => { store.clear(); cache.clear(); opened = []; outside = []; });
+test.beforeEach(() => { store.clear(); cache.clear(); opened = []; outside = []; put = []; });
 
 const call = async (path, { user, token, method = "GET", body } = {}) => {
   await ready;
@@ -177,4 +180,54 @@ test("admin Website uploads lists and downloads private leases, not other privat
   const download = (ref) => call(`/documents/uploads/download?url=${encodeURIComponent(ref)}`, { user: ADMIN });
   assert.equal(await (await download(KEY)).text(), "LEASE-BYTES");
   assert.equal((await download("private/id-documents/someone/id.png")).status, 400);
+});
+
+// ── Leases of listings still in draft ────────────────────────────────────
+const uploadLease = async (user, { type = "application/pdf", name = "my lease.pdf", actAs } = {}) => {
+  await ready;
+  const form = new FormData();
+  form.append("file", new Blob(["DRAFT-LEASE"], { type }), name);
+  return realFetch(`http://127.0.0.1:${server.address().port}/upload/lease`, { method: "POST", headers: { ...(user && { "x-user": user }), ...(actAs && { "x-act-as-host": actAs }) }, body: form });
+};
+const publish = (user, lease) => call("/properties", {
+  method: "POST", user,
+  body: {
+    title: "Synthetic Tower", description: "Synthetic", listingType: "building", existingLeaseAgreement: lease,
+    location: JSON.stringify({ address: "1 Synthetic Street", city: "Testville", country: "UK" }),
+    coordinates: JSON.stringify({ latitude: 51.5, longitude: -0.1 }), features: "{}",
+    existingImages: JSON.stringify(["https://files.synthetic.test/a-w1600.webp"]),
+  },
+});
+
+test("a draft's lease is stored privately under its owner, never as a link", async () => {
+  assert.equal((await uploadLease()).status, 401);
+  assert.equal((await uploadLease(HOST, { type: "image/png", name: "x.png" })).status, 400);
+  assert.equal(put.length, 0);
+  const body = await (await uploadLease(HOST)).json();
+  assert.match(body.ref, new RegExp(`^private/listing-leases/${HOST}/[0-9a-f-]{36}/my_lease.pdf$`));
+  assert.ok(!JSON.stringify(body).includes("http"));
+  assert.deepEqual(put.map((f) => [f.key, f.type, f.text]), [[body.ref, "application/pdf", "DRAFT-LEASE"]]);
+  // An admin building a listing for a host stores it under the host; a host can't.
+  assert.ok((await (await uploadLease(ADMIN, { actAs: HOST })).json()).ref.startsWith(`private/listing-leases/${HOST}/`));
+  assert.equal((await uploadLease(OTHER_HOST, { actAs: HOST })).status, 403);
+});
+
+test("publishing keeps the owner's own draft lease, and nobody else's", async () => {
+  const { ref } = await (await uploadLease(HOST)).json();
+  const res = await publish(HOST, ref);
+  assert.equal(res.status, 201, await res.clone().text());
+  assert.equal([...store.values()][0].leaseAgreement, ref);
+  store.clear();
+  for (const bad of [ref.replace(HOST, OTHER_HOST), KEY, "private/id-documents/someone/id.png", "https://elsewhere.test/x.pdf"]) {
+    assert.equal((await publish(HOST, bad)).status, 400, bad);
+  }
+  assert.equal(store.size, 0);
+});
+
+test("an older draft's public lease is published as a private copy", async () => {
+  const res = await publish(HOST, "https://files.synthetic.test/1796000000000-9-old.pdf");
+  assert.equal(res.status, 201, await res.clone().text());
+  const saved = [...store.values()][0].leaseAgreement;
+  assert.match(saved, /^private\/listing-leases\/[0-9a-f-]{36}\/1796000000000-9-old\.pdf$/);
+  assert.deepEqual(put.map((f) => [f.key, f.type, f.text]), [[saved, "application/pdf", "OLD-LEASE"]]);
 });

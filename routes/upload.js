@@ -5,6 +5,8 @@ const fs = require("fs");
 const router = express.Router();
 const uploadToR2 = require("../utils/uploadService");
 const auth = require("../middleware/auth");
+const actAsHost = require("../middleware/actAsHost");
+const { savePrivate, draftLeaseFolder } = require("../utils/privateFiles");
 
 // Configure multer storage
 const storage = multer.diskStorage({
@@ -22,6 +24,12 @@ const storage = multer.diskStorage({
   },
 });
 
+const DOCUMENT_TYPES = [
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+];
+
 const upload = multer({
   storage,
   limits: {
@@ -30,12 +38,7 @@ const upload = multer({
   fileFilter: (req, file, cb) => {
     // Images (for draft photos) plus PDF/DOC/DOCX (for draft lease agreements)
     // — same set of types the final property-creation upload already accepts.
-    const allowedMimeTypes = [
-      "application/pdf",
-      "application/msword",
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ];
-    if (!file.mimetype.startsWith("image/") && !allowedMimeTypes.includes(file.mimetype)) {
+    if (!file.mimetype.startsWith("image/") && !DOCUMENT_TYPES.includes(file.mimetype)) {
       return cb(new Error("Only image, PDF, DOC, and DOCX files are allowed!"), false);
     }
     cb(null, true);
@@ -78,6 +81,23 @@ router.post("/", auth, upload.single("file"), async (req, res) => {
       error: "Error uploading file",
       message: error.message,
     });
+  }
+});
+
+// POST /upload/lease -- the lease agreement of a listing still in draft. Kept in
+// private storage under its owner, and answered with a reference, not a link.
+router.post("/lease", auth, actAsHost, upload.single("file"), async (req, res) => {
+  try {
+    if (!req.file || !DOCUMENT_TYPES.includes(req.file.mimetype)) {
+      if (req.file) fs.unlinkSync(req.file.path);
+      return res.status(400).json({ error: "Upload the lease as a PDF, DOC or DOCX file" });
+    }
+    const ref = await savePrivate(req.file.path, draftLeaseFolder(req.user.id), req.file.originalname, req.file.mimetype);
+    res.json({ success: true, ref });
+  } catch (error) {
+    console.error("Lease upload error:", error.message);
+    if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+    res.status(500).json({ error: "Error uploading file" });
   }
 });
 

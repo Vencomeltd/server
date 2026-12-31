@@ -10,7 +10,7 @@ const Category = require("../models/Category");
 const auth = require("../middleware/auth");
 const actAsHost = require("../middleware/actAsHost");
 const uploadToR2 = require("../utils/uploadService");
-const { savePrivate, streamFile, isLeaseRef, isPublicUpload } = require("../utils/privateFiles");
+const { savePrivate, readBuffer, streamFile, isLeaseRef, isPublicUpload, isOwnDraftLease } = require("../utils/privateFiles");
 const { deleteFromR2 } = require("../utils/uploadService");
 const validatePricing = require("../middleware/validatePricing");
 const User = require("../models/User");
@@ -432,6 +432,14 @@ const createListingHandler = async (req, res) => {
         return res.status(400).json({ error: MIN_BOOKING_HOURS_ERROR });
       }
 
+      // The lease saved with the draft: the person's own private file, or a
+      // public one from before drafts kept them private.
+      const draftLease = (!isUnit && !req.files?.leaseFile?.length && req.body.existingLeaseAgreement) || null;
+      if (draftLease && !isOwnDraftLease(draftLease, req.user.id) && !isPublicUpload(draftLease)) {
+        cleanupTempFiles([...(req.files?.images || []), ...(req.files?.cqcDocuments || []), ...(req.files?.video || [])]);
+        return res.status(400).json({ error: "Please upload the lease agreement again" });
+      }
+
       // Optional listing-specific terms (separate from the platform-wide
       // Terms & Conditions) -- plain text, not required.
       const listingTerms = typeof req.body.listingTerms === "string" ? req.body.listingTerms.trim() : "";
@@ -586,10 +594,20 @@ const createListingHandler = async (req, res) => {
 
       // ✅ NEW: Handle lease agreement upload
       // A room has no lease of its own: it is under its building's.
-      // A file already uploaded with the draft is the only reference accepted.
-      let leaseAgreementUrl = !isUnit && isPublicUpload(req.body.existingLeaseAgreement) ? req.body.existingLeaseAgreement : null;
+      let leaseAgreementUrl = draftLease;
       const leaseFiles = isUnit ? [] : req.files?.leaseFile || [];
       if (isUnit) cleanupTempFiles(req.files?.leaseFile);
+      if (draftLease && isPublicUpload(draftLease)) {
+        // The listing gets a private copy, never the public link.
+        try {
+          const name = path.basename(new URL(draftLease).pathname);
+          const type = { ".pdf": "application/pdf", ".doc": "application/msword", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }[path.extname(name).toLowerCase()];
+          leaseAgreementUrl = await savePrivate(await readBuffer(draftLease), "listing-leases", name, type || "application/octet-stream");
+        } catch (copyError) {
+          console.error("Error making a draft lease private:", copyError.message);
+          return res.status(500).json({ error: "Failed to save the lease agreement. Please upload it again." });
+        }
+      }
       if (leaseFiles.length > 0) {
         try {
           // Private: a lease has no public link. Only one file is expected.
