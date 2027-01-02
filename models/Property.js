@@ -92,6 +92,8 @@ const propertySchema = new mongoose.Schema(
       price: Number,
       vatStatus: { type: String, enum: ["excludes", "includes", "none"], default: "none" },
       vatRatePct: { type: Number, min: 0, max: 100, default: 20 },
+      // What the price buys: the whole booking, or one hour or day of it.
+      per: { type: String, enum: ["booking", "hour", "day"], default: "booking" },
     }],
     cqcDocuments: {
       type: [String],
@@ -183,6 +185,25 @@ const propertySchema = new mongoose.Schema(
             weekendEnteredPence: Number,
           },
         ],
+        default: undefined,
+      },
+      // Weekly performance slots sold in whole weeks, e.g. Early 19:00-20:00,
+      // Tuesday to Sunday, a flat price per week -- utils/weeklySlots.js.
+      weeklySlots: {
+        type: {
+          days: [{ type: Number, min: 0, max: 6 }],
+          vatStatus: String,
+          vatRatePct: Number,
+          slots: [
+            {
+              _id: false,
+              name: { type: String, trim: true, maxlength: 40, required: true },
+              times: [{ _id: false, start: String, end: String }],
+              enteredPence: Number,
+              price: { type: Number, min: 0, required: true },
+            },
+          ],
+        },
         default: undefined,
       },
       // Graduated/stepped WEEKLY pricing -- e.g. £80/week for the first 8
@@ -293,6 +314,10 @@ const propertySchema = new mongoose.Schema(
       // fall back to openTime/closeTime.
       is24Hours: { type: Boolean, default: false },
       hoursMode: { type: String, enum: ["same", "custom"], default: "same" },
+      // More blocks after openTime-closeTime, and whether guests must book a
+      // whole block (utils/openingHours.js).
+      extraBlocks: [{ _id: false, openTime: String, closeTime: String }],
+      fixedSlots: { type: Boolean, default: false },
       dayHours: [
         {
           day: {

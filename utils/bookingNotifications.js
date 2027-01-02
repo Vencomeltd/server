@@ -69,7 +69,7 @@ const seriesTotal = (bookings) => Math.round(bookings.reduce((sum, b) => sum + (
 // Check-in/check-out rows for one booking, or one "Dates" row listing every
 // date of a series, then the activity the guest chose, if any.
 function dateRows(bookings) {
-  const { activity } = bookings[0];
+  const activity = bookings[0].activity || bookings[0].slotName;
   return `${dateOnlyRows(bookings)}${activity ? `
                   <tr>
                     <td style="padding: 6px 0; color: #666;">Booked for</td>

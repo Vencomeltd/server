@@ -33,10 +33,12 @@ const bookingSchema = new mongoose.Schema(
     // single source of truth the UI uses to render an explicit breakdown
     // ("3 weeks × £200/week = £600") for every duration type, not just
     // daily/hourly (which totalNights/totalHours alone could already cover).
-    pricingUnit: { type: String, enum: ["hour", "halfday", "day", "week", "month", "year"] },
+    pricingUnit: { type: String, enum: ["hour", "halfday", "day", "week", "month", "year", "slot"] },
     totalUnits: Number,
     // The activity price the guest chose (Property.pricing.activityRates), as
     // named when they booked. Unset = the space's standard hourly price.
+    // The weekly performance slot this date belongs to (pricingUnit "slot").
+    slotName: String,
     activity: String,
     // Per-day rate breakdown for HOURLY/DAILY bookings on a listing with
     // customDayPricing active — only populated when the rate actually
@@ -62,7 +64,7 @@ const bookingSchema = new mongoose.Schema(
       enum: ["pending", "confirmed", "declined", "cancelled", "completed"],
       default: "pending",
     },
-    extras: [{ name: String, price: Number }],
+    extras: [{ name: String, price: Number, per: String, quantity: Number }],
     discountApplied: { type: Number, default: 0 },
     isPaid: { type: Boolean, default: false },
     stripeSessionId: String,

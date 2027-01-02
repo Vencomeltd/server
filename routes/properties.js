@@ -45,6 +45,7 @@ const {
 const { MAX_IMPORT_ROWS, planRoomImport, summarise: summariseImport } = require("../utils/roomImport");
 const { listingName } = require("../utils/listingName");
 const { applySpecialRates } = require("../utils/specialRates");
+const { applyWeeklySlots } = require("../utils/weeklySlots");
 
 // minBookingHours from the listing editor: a whole number of hours, 0-24
 // (0 = no minimum). Returns undefined when not sent, null when invalid.
@@ -313,7 +314,7 @@ const createListingHandler = async (req, res) => {
         if (req.body.discounts) {
           pricing.discounts = JSON.parse(req.body.discounts);
         }
-        const ratesError = applySpecialRates(pricing);
+        const ratesError = applySpecialRates(pricing) || applyWeeklySlots(pricing);
         if (ratesError) {
           cleanupTempFiles([
             ...(req.files?.images || []),
@@ -2178,7 +2179,7 @@ const updateListingHandler = async (req, res) => {
       // document itself must not be carried over.)
       const savedVat = property.pricing?.vat;
       const nextPricing = applyVatSettings(pricing, savedVat?.toObject ? savedVat.toObject() : savedVat);
-      const pricingError = applySpecialRates(nextPricing, property.pricing) || (isUnit && roomPricingError(nextPricing));
+      const pricingError = applySpecialRates(nextPricing, property.pricing) || applyWeeklySlots(nextPricing, property.pricing) || (isUnit && roomPricingError(nextPricing));
       if (pricingError) {
         cleanupTempFiles([...(req.files?.images || []), ...(req.files?.video || [])]);
         return res.status(400).json({ error: pricingError });

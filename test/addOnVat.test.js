@@ -17,12 +17,12 @@ test("add-ons add their own VAT, whatever way the price was typed", () => {
     { name: "Projector", price: 10, vatStatus: "excludes", vatRatePct: 20 },
     { name: "Catering", price: 12, vatStatus: "includes", vatRatePct: 20 },
     { name: "Tea", price: 5, vatStatus: "none" },
-  ], 0.1);
+  ]);
   assert.equal(out.extrasPence, 1000 + 1000 + 500);
   assert.equal(out.extrasVatPence, 200 + 200);
   assert.equal(out.vatPence, 2000 + 400);
   assert.equal(out.totalPence, 12000 + 2500 + 400);
-  assert.equal(out.commissionPence, 1000 + 250);
+  assert.equal(out.commissionPence, 1000, "add-ons carry no commission");
   assert.equal(out.hostPayoutPence, out.totalPence - out.commissionPence);
 });
 
