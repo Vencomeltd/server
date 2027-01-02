@@ -54,7 +54,7 @@ async function refundBookingPayment(booking, refundPercent, tag = "cancel") {
 // Handled as a customer cancellation, so the normal refund tier applies.
 async function cancelFromHostDecision(booking) {
   const hoursUntilCheckIn = (new Date(booking.checkIn).getTime() - Date.now()) / HOUR_MS;
-  const tier = getRefundTier(hoursUntilCheckIn);
+  const tier = getRefundTier(hoursUntilCheckIn, booking);
 
   const { stripeRefund, refundPence } = await refundBookingPayment(booking, tier.refundPercent, "host-decision");
   await cancelDeposit(booking);

@@ -552,6 +552,7 @@ async function createBooking({
     platformFee,
     hostAmount,
     pricingBreakdown,
+    cancellationPolicy: PAYMENTS_CONFIG.cancellationPolicyVersion,
     // Optional security deposit, charged alongside rent as a second
     // Stripe Checkout line item (see routes/payments.js) but kept
     // entirely separate from totalPrice/platformFee/hostAmount above --
@@ -1482,22 +1483,11 @@ router.post("/:id/quick-action", express.urlencoded({ extended: false }), async 
 });
 
 // ─── Refund policy helper ─────────────────────────────────────────────────────
-// Single platform-wide policy (client-confirmed, latest version -- supersedes
-// both the old host-selectable moderate/strict/flexible/non-refundable tiers
-// and the earlier "Aug 8" 72h/120h version. Property.bookingSettings.refundPolicy
-// is no longer read here):
-//   48h or more before check-in: 100% refund
-//   more than 24h, under 48h: 75% refund (host keeps 25%)
-//   more than 23h, up to 24h: 50% refund (host keeps 50%)
-//   23h or less: 0% refund (host keeps 100%)
-// `policy` param kept (unused) so call sites don't need to change.
-function getRefundPolicy(policy, checkIn) {
-  const now = new Date();
-  const checkInDate = new Date(checkIn);
-  const hoursUntilCheckIn = (checkInDate - now) / (1000 * 60 * 60);
-
-  // Tiers live in config/payments.js (cancellationTiers), not here.
-  const { refundPercent, reason } = getRefundTier(hoursUntilCheckIn);
+// Single platform-wide policy; the tiers live in config/payments.js, not here.
+// Property.bookingSettings.refundPolicy is no longer read.
+function getRefundPolicy(booking) {
+  const hoursUntilCheckIn = (new Date(booking.checkIn) - new Date()) / (1000 * 60 * 60);
+  const { refundPercent, reason } = getRefundTier(hoursUntilCheckIn, booking);
   return { refundPercent, reason };
 }
 
@@ -1545,7 +1535,7 @@ router.get("/:id/cancel-preview", auth, async (req, res) => {
       });
     }
 
-    let { refundPercent, reason } = getRefundPolicy(booking.property?.bookingSettings?.refundPolicy, booking.checkIn);
+    let { refundPercent, reason } = getRefundPolicy(booking);
     if (isHost && refundPercent < 100) {
       refundPercent = 100;
       reason = "Host-initiated cancellation — full refund";
@@ -1616,10 +1606,7 @@ router.delete("/:id/cancel", auth, async (req, res) => {
 
     const refundPolicy =
       booking.property?.bookingSettings?.refundPolicy || "non-refundable";
-    const { refundPercent: pct, reason } = getRefundPolicy(
-      refundPolicy,
-      booking.checkIn
-    );
+    const { refundPercent: pct, reason } = getRefundPolicy(booking);
 
     refundPercent = pct;
     refundReason = reason;
