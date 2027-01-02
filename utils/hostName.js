@@ -49,9 +49,12 @@ function publicHostPopulate(fields) {
   return { path: "host", select: `${fields} ${HOST_NAME_FIELDS}`, transform: publicHost };
 }
 
-// A listing (or cached listing JSON) with its host made public.
+// A listing (or cached listing JSON) with its host made public. Copies cached
+// before the lease reference was hidden still carry it.
 function publicListing(property) {
-  return property?.host ? { ...property, host: publicHost(property.host) } : property;
+  if (!property) return property;
+  const { leaseAgreement, ...listing } = property;
+  return listing.host ? { ...listing, host: publicHost(listing.host) } : listing;
 }
 
 module.exports = { hostPublicName, publicHost, publicHostPopulate, publicListing, HOST_NAME_FIELDS };

@@ -10,7 +10,7 @@ const Category = require("../models/Category");
 const auth = require("../middleware/auth");
 const actAsHost = require("../middleware/actAsHost");
 const uploadToR2 = require("../utils/uploadService");
-const { savePrivate } = require("../utils/privateFiles");
+const { savePrivate, readBuffer, streamFile, isLeaseRef, isPublicUpload, isOwnDraftLease } = require("../utils/privateFiles");
 const { deleteFromR2 } = require("../utils/uploadService");
 const validatePricing = require("../middleware/validatePricing");
 const User = require("../models/User");
@@ -433,6 +433,14 @@ const createListingHandler = async (req, res) => {
         return res.status(400).json({ error: MIN_BOOKING_HOURS_ERROR });
       }
 
+      // The lease saved with the draft: the person's own private file, or a
+      // public one from before drafts kept them private.
+      const draftLease = (!isUnit && !req.files?.leaseFile?.length && req.body.existingLeaseAgreement) || null;
+      if (draftLease && !isOwnDraftLease(draftLease, req.user.id) && !isPublicUpload(draftLease)) {
+        cleanupTempFiles([...(req.files?.images || []), ...(req.files?.cqcDocuments || []), ...(req.files?.video || [])]);
+        return res.status(400).json({ error: "Please upload the lease agreement again" });
+      }
+
       // Optional listing-specific terms (separate from the platform-wide
       // Terms & Conditions) -- plain text, not required.
       const listingTerms = typeof req.body.listingTerms === "string" ? req.body.listingTerms.trim() : "";
@@ -587,9 +595,20 @@ const createListingHandler = async (req, res) => {
 
       // ✅ NEW: Handle lease agreement upload
       // A room has no lease of its own: it is under its building's.
-      let leaseAgreementUrl = isUnit ? null : req.body.existingLeaseAgreement || null;
+      let leaseAgreementUrl = draftLease;
       const leaseFiles = isUnit ? [] : req.files?.leaseFile || [];
       if (isUnit) cleanupTempFiles(req.files?.leaseFile);
+      if (draftLease && isPublicUpload(draftLease)) {
+        // The listing gets a private copy, never the public link.
+        try {
+          const name = path.basename(new URL(draftLease).pathname);
+          const type = { ".pdf": "application/pdf", ".doc": "application/msword", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }[path.extname(name).toLowerCase()];
+          leaseAgreementUrl = await savePrivate(await readBuffer(draftLease), "listing-leases", name, type || "application/octet-stream");
+        } catch (copyError) {
+          console.error("Error making a draft lease private:", copyError.message);
+          return res.status(500).json({ error: "Failed to save the lease agreement. Please upload it again." });
+        }
+      }
       if (leaseFiles.length > 0) {
         try {
           // Private: a lease has no public link. Only one file is expected.
@@ -751,7 +770,7 @@ const createListingHandler = async (req, res) => {
       // "new space" emails, and it never makes someone a host.
       if (isUnit) {
         const room = roomPayload(savedProperty, building);
-        const own = withCalendarLink(room, savedProperty, { requesterId: req.user.id });
+        const own = withOwnerFields(room, savedProperty, { requesterId: req.user.id });
         return res.status(201).json({ success: true, message: "Room created successfully", property: own, unit: own, membership });
       }
 
@@ -1483,13 +1502,14 @@ async function visibleRoom(unit, { requesterId, requesterIsAdmin }) {
   return roomPayload(unit, building);
 }
 
-// The calendar fields, for the listing's own host and admins only (the model
-// leaves them out of JSON).
-function withCalendarLink(payload, source, { requesterId, requesterIsAdmin }) {
+// The calendar fields and the lease reference, for the listing's own host and
+// admins only (the model leaves them out of JSON). A room's payload carries its
+// building's lease.
+function withOwnerFields(payload, source, { requesterId, requesterIsAdmin }) {
   const isOwner = Boolean(requesterId) && String(source.host?._id || source.host) === requesterId;
-  if (!isOwner && !requesterIsAdmin) return payload;
-  const json = typeof payload.toJSON === "function" ? payload.toJSON() : payload;
-  return { ...json, icalUrl: source.icalUrl, icalLastSyncError: source.icalLastSyncError };
+  const { leaseAgreement, ...json } = typeof payload.toJSON === "function" ? payload.toJSON() : payload;
+  if (!isOwner && !requesterIsAdmin) return json;
+  return { ...json, icalUrl: source.icalUrl, icalLastSyncError: source.icalLastSyncError, leaseAgreement: source.leaseAgreement ?? leaseAgreement ?? null };
 }
 
 const isObjectId = (value) => /^[0-9a-fA-F]{24}$/.test(String(value));
@@ -1511,7 +1531,7 @@ router.get("/:buildingId/rooms/:roomId", async (req, res) => {
     );
     const payload = room && (await visibleRoom(room, requester));
     if (!payload) return res.status(404).json({ error: "Property not found" });
-    res.json({ success: true, property: withCalendarLink(payload, room, requester), cached: false });
+    res.json({ success: true, property: withOwnerFields(payload, room, requester), cached: false });
   } catch (err) {
     console.error("Error fetching room:", err);
     res.status(500).json({ error: "Server error", details: err.message });
@@ -1578,7 +1598,7 @@ router.get("/:id", async (req, res) => {
     if (property.listingType === "unit") {
       const payload = await visibleRoom(property, requester);
       if (!payload) return res.status(404).json({ error: "Property not found" });
-      return res.json({ success: true, property: withCalendarLink(payload, property, requester), cached: false });
+      return res.json({ success: true, property: withOwnerFields(payload, property, requester), cached: false });
     }
 
     // A building is hidden from the public until it has at least one active
@@ -1602,7 +1622,7 @@ router.get("/:id", async (req, res) => {
 
     res.json({
       success: true,
-      property: withCalendarLink(
+      property: withOwnerFields(
         buildingDetail ? { ...property.toJSON(), ...buildingDetail } : property,
         property,
         requester
@@ -1615,6 +1635,27 @@ router.get("/:id", async (req, res) => {
       return res.status(400).json({ error: "Invalid property ID format" });
     }
     res.status(500).json({ error: "Server error", details: err.message });
+  }
+});
+
+// The listing's lease file, streamed to its host or an admin: it has no public
+// link. A room is under its building's lease.
+router.get("/:id/lease/file", auth, async (req, res) => {
+  try {
+    if (!isObjectId(req.params.id)) return res.status(404).json({ error: "Lease not found" });
+    const property = await Property.findById(req.params.id);
+    if (!property || !(await canManageListing(req.user.id, property))) {
+      return res.status(404).json({ error: "Lease not found" });
+    }
+    const source = property.listingType === "unit" ? await Property.findById(property.parentBuilding) : property;
+    const ref = source?.leaseAgreement;
+    if (!isLeaseRef(ref)) return res.status(404).json({ error: "Lease not found" });
+    if (String(property.host) !== req.user.id) console.log(`[audit] admin ${req.user.id} opened the lease of listing ${property._id}`);
+    const extension = path.extname(ref.split("?")[0]) || ".pdf";
+    await streamFile(res, ref, `lease-agreement${extension}`);
+  } catch (err) {
+    console.error("Error streaming listing lease:", err.message);
+    if (!res.headersSent) res.status(500).json({ error: "Could not open the lease" });
   }
 });
 
@@ -2201,8 +2242,9 @@ const updateListingHandler = async (req, res) => {
           details: uploadError.message,
         });
       }
-    } else if (req.body.existingLeaseAgreement !== undefined && !isUnit) {
-      property.leaseAgreement = req.body.existingLeaseAgreement || null;
+    } else if (req.body.existingLeaseAgreement === "" && !isUnit) {
+      // Any other value only means "keep the lease on file".
+      property.leaseAgreement = null;
     }
 
     const videoFiles = req.files?.video || [];

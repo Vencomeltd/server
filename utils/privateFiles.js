@@ -67,4 +67,26 @@ async function streamFile(res, ref, downloadName) {
   body.pipe(res);
 }
 
-module.exports = { PREFIX, isPrivate, savePrivate, deletePrivate, readBuffer, streamFile };
+// Where a person's leases for unpublished drafts go. The owner is in the key so
+// that publishing can check the lease is theirs.
+const draftLeaseFolder = (userId) => `listing-leases/${userId}`;
+const isOwnDraftLease = (ref, userId) => isPrivate(ref) && ref.startsWith(`${PREFIX}${draftLeaseFolder(userId)}/`);
+
+// A lease reference the site stored itself: a private lease key, or an older
+// file at the site's own public address. Anything else is never opened, so a
+// saved reference can't be pointed at another kind of file or another website.
+function isLeaseRef(ref) {
+  if (typeof ref !== "string") return false;
+  if (/^private\/(listing-leases|lease-agreements)\//.test(ref)) return true;
+  return isPublicUpload(ref);
+}
+
+function isPublicUpload(ref) {
+  try {
+    return new URL(ref).origin === new URL(process.env.R2_PUBLIC_URL).origin;
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { PREFIX, isPrivate, isLeaseRef, isPublicUpload, draftLeaseFolder, isOwnDraftLease, savePrivate, deletePrivate, readBuffer, streamFile };

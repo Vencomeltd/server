@@ -9,6 +9,8 @@ const User = require("../models/User");
 const SupportTicket = require("../models/SupportTicket");
 const Category = require("../models/Category");
 
+const { isPrivate, isLeaseRef } = require("./privateFiles");
+
 const KINDS = ["listings", "blogs", "leases", "other"];
 
 // Not uploads: default avatars, sign-in provider photos and stock placeholders.
@@ -70,9 +72,16 @@ async function listUploads() {
     files.set(url, { url, name: fileName(url), type: fileType(url), kind, label, usedFor });
   };
 
+  // A lease in private storage has no link: "url" is its key, which only the
+  // admin download route can open.
+  const addLease = (ref, label, usedFor) => {
+    if (!isPrivate(ref)) return add("leases", ref, label, usedFor);
+    if (isLeaseRef(ref) && !files.has(ref)) files.set(ref, { url: ref, name: fileName(ref), type: fileType(ref), kind: "leases", label, usedFor, private: true });
+  };
+
   // Leases first, so a lease file is never filed under anything else.
-  for (const p of properties) add("leases", p.leaseAgreement, "Lease agreement", p.title);
-  for (const b of bookings) add("leases", b.leaseUrl, "Booking lease", `${b.property?.title || "Deleted listing"} · ${personName(b.guest)}`);
+  for (const p of properties) addLease(p.leaseAgreement, "Lease agreement", p.title);
+  for (const b of bookings) addLease(b.leaseUrl, "Booking lease", `${b.property?.title || "Deleted listing"} · ${personName(b.guest)}`);
 
   for (const p of properties) {
     for (const url of [p.coverImage, ...(p.images || [])]) add("listings", url, "Listing photo", p.title);

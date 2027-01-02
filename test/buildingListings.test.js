@@ -706,7 +706,7 @@ test("a room is read by building and room slug as a full listing with its buildi
     assert.equal(p.imagesInherited, true);
     assert.deepEqual(p.images, building.images);
     assert.equal(p.coverImage, building.coverImage);
-    assert.equal(p.leaseAgreement, lease);
+    assert.equal(p.leaseAgreement, undefined); // private: see listingLease.test.js
     assert.equal(p.location.city, "Testville");
     assert.equal(p.pricing.daily, 50);
   }
