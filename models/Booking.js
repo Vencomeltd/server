@@ -64,7 +64,7 @@ const bookingSchema = new mongoose.Schema(
       enum: ["pending", "confirmed", "declined", "cancelled", "completed"],
       default: "pending",
     },
-    extras: [{ name: String, price: Number }],
+    extras: [{ name: String, price: Number, per: String, quantity: Number }],
     discountApplied: { type: Number, default: 0 },
     isPaid: { type: Boolean, default: false },
     stripeSessionId: String,

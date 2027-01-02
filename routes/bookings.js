@@ -30,13 +30,13 @@ const { sendSeriesDecisionEmail, breakdownRows, openingHoursRows } = require("..
 const { renderEmail, escapeHtml, blocks: emailBlocks } = require("../utils/emailTemplates");
 const { readBookingReason } = require("../utils/bookingReason");
 const { recurringDays, ukDay, ukMinutes } = require("../utils/recurrence");
-const { quote: quotePrice, addExtras, TAX_KEY } = require("../utils/vatPricing");
+const { hoursProblem } = require("../utils/openingHours");
+const { quote: quotePrice, addExtras, pickExtras, TAX_KEY } = require("../utils/vatPricing");
 const PlatformSettings = require("../models/PlatformSettings");
 const {
   calculateDailyPriceWithBreakdown,
   findActivity,
   calculateHourlyPriceWithBreakdown,
-  resolveDayHours,
 } = require("../utils/pricing");
 const { DEFAULT_BLOCK_HOURS } = require("../utils/specialRates");
 const { slotBookings } = require("../utils/weeklySlots");
@@ -321,29 +321,19 @@ async function createBooking({
   // (availability.hoursMode === "custom") -- the flat openTime/closeTime
   // above stay empty in that mode, so reading them directly here used to
   // silently skip this check entirely for those listings.
-  const dayWindow = resolveDayHours(checkInDate, property.availability);
-
   const flexibleHalfDay = effectivePricingType === "HALFDAY" && property.pricing.halfDayMode === "flexible";
 
-  if ((effectivePricingType === "HOURLY" || flexibleHalfDay) && dayWindow && dayWindow.openTime && dayWindow.closeTime) {
-    const { openTime, closeTime } = dayWindow;
-    const [openH, openM] = openTime.split(":").map(Number);
-    const [closeH, closeM] = closeTime.split(":").map(Number);
-
-    // Opening hours are UK times, so compare in UK time (UTC is an hour
-    // out during British Summer Time).
-    const checkInMinutes = ukMinutes(checkInDate);
-    const checkOutMinutes = ukMinutes(checkOutDate);
-    const openMinutes = openH * 60 + openM;
-    const closeMinutes = closeH * 60 + closeM;
-
-    // A flexible half day can start late enough to run past midnight.
-    const pastMidnight = flexibleHalfDay && ukDay(checkInDate) !== ukDay(checkOutDate);
-    if (checkInMinutes < openMinutes || checkOutMinutes > closeMinutes || pastMidnight) {
-      return res.status(409).json({
-        error: `This space is only available between ${openTime} and ${closeTime}`,
-      });
-    }
+  // Opening hours are UK times, so compare in UK time (UTC is an hour out
+  // during British Summer Time).
+  if (effectivePricingType === "HOURLY" || flexibleHalfDay) {
+    const problem = hoursProblem({
+      weekday: new Date(`${ukDay(checkInDate)}T12:00:00Z`).getUTCDay(),
+      start: ukMinutes(checkInDate),
+      length: Math.round((checkOutDate - checkInDate) / 60000),
+      availability: property.availability,
+      fixed: effectivePricingType === "HOURLY",
+    });
+    if (problem) return res.status(409).json({ error: problem });
   }
 
   // 6. Calculate total price
@@ -490,7 +480,7 @@ async function createBooking({
 
   // 7. Add extras
   const validExtras = Array.isArray(property.extras) ? property.extras : [];
-  const selectedExtras = validExtras.filter((e) => extras.includes(e.name));
+  const selectedExtras = pickExtras(validExtras, extras, { checkInDate, checkOutDate, nights: totalNights });
   // Add-ons are priced after discounts, each with its own VAT (see addExtras).
 
   // 8. Apply discounts
@@ -539,7 +529,7 @@ async function createBooking({
     tax: slot ? slot.tax : property.pricing?.vat?.[TAX_KEY[effectivePricingType]],
     commissionRate,
     commissionBase,
-  }), selectedExtras, commissionRate);
+  }), selectedExtras);
   totalPrice = pricingBreakdown.totalPence / 100;
   const platformFee = pricingBreakdown.commissionPence / 100;
   const hostAmount = pricingBreakdown.hostPayoutPence / 100;

@@ -92,6 +92,8 @@ const propertySchema = new mongoose.Schema(
       price: Number,
       vatStatus: { type: String, enum: ["excludes", "includes", "none"], default: "none" },
       vatRatePct: { type: Number, min: 0, max: 100, default: 20 },
+      // What the price buys: the whole booking, or one hour or day of it.
+      per: { type: String, enum: ["booking", "hour", "day"], default: "booking" },
     }],
     cqcDocuments: {
       type: [String],
@@ -312,6 +314,10 @@ const propertySchema = new mongoose.Schema(
       // fall back to openTime/closeTime.
       is24Hours: { type: Boolean, default: false },
       hoursMode: { type: String, enum: ["same", "custom"], default: "same" },
+      // More blocks after openTime-closeTime, and whether guests must book a
+      // whole block (utils/openingHours.js).
+      extraBlocks: [{ _id: false, openTime: String, closeTime: String }],
+      fixedSlots: { type: Boolean, default: false },
       dayHours: [
         {
           day: {
