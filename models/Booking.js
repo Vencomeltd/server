@@ -90,6 +90,9 @@ const bookingSchema = new mongoose.Schema(
     googleCalendarEventId: String,
     // Same, for Outlook / Microsoft Graph.
     outlookCalendarEventId: String,
+    // Which refund tiers the guest booked under (config/payments.js). Missing
+    // on bookings made before the 72/48 policy. No default on purpose.
+    cancellationPolicy: String,
     cancelledBy: { type: String, enum: ["guest", "host"] },
     cancelledAt: Date,
     refund: {

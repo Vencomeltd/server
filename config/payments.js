@@ -23,9 +23,18 @@ const PAYMENTS_CONFIG = Object.freeze({
   leaseLowCommissionMonths: 12, // a monthly booking or lease this long pays the annual rate
   // Cancellation refund tiers, checked top to bottom against hours until
   // check-in. `exclusive` means strictly more than minHours. Matches the
-  // client's T&C 1.5.2: exactly 48h = 100%, more than 24h = 75%, exactly 24h
-  // (more than 23h) = 50%, exactly 23h or less = 0%.
+  // client's T&C 1.5.2: more than 72h = 100%, 48h to 72h (both included) =
+  // 50%, less than 48h = 0%.
+  cancellationPolicyVersion: "72-48",
   cancellationTiers: Object.freeze([
+    { minHours: 72, exclusive: true, refundPercent: 100, reason: "Cancelled more than 72 hours before check-in — full refund" },
+    { minHours: 48, exclusive: false, refundPercent: 50, reason: "Cancelled 48 to 72 hours before check-in — 50% refund" },
+    { minHours: -Infinity, exclusive: false, refundPercent: 0, reason: "Cancelled less than 48 hours before check-in — no refund" },
+  ]),
+  // Bookings made before the 72/48 policy keep the bands they were booked
+  // under (T&C 1.7: confirmed bookings aren't changed after the fact). Safe to
+  // delete once no booking without a `cancellationPolicy` is still upcoming.
+  previousCancellationTiers: Object.freeze([
     { minHours: 48, exclusive: false, refundPercent: 100, reason: "Cancelled at least 48 hours before check-in — full refund" },
     { minHours: 24, exclusive: true, refundPercent: 75, reason: "Cancelled more than 24 and less than 48 hours before check-in — 75% refund" },
     { minHours: 23, exclusive: true, refundPercent: 50, reason: "Cancelled more than 23 and up to 24 hours before check-in — 50% refund" },

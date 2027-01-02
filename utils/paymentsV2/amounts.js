@@ -130,9 +130,11 @@ function retainedHostSharePence(hostAmountPence, refundPercent) {
   return Math.max(0, hostAmountPence - refunded);
 }
 
-// Refund tier for a cancellation, read from config (never hardcoded).
-function getRefundTier(hoursUntilCheckIn, config = PAYMENTS_CONFIG) {
-  return config.cancellationTiers.find((t) => (t.exclusive ? hoursUntilCheckIn > t.minHours : hoursUntilCheckIn >= t.minHours));
+// Refund tier for cancelling this booking, read from config (never hardcoded).
+// The booking records which policy it was made under.
+function getRefundTier(hoursUntilCheckIn, booking, config = PAYMENTS_CONFIG) {
+  const tiers = booking?.cancellationPolicy === config.cancellationPolicyVersion ? config.cancellationTiers : config.previousCancellationTiers;
+  return tiers.find((t) => (t.exclusive ? hoursUntilCheckIn > t.minHours : hoursUntilCheckIn >= t.minHours));
 }
 
 module.exports = {

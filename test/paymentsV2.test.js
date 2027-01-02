@@ -109,19 +109,26 @@ test("no deposit policy -> not required", () => {
   assert.equal(planDeposit({ ...base, policy: { mode: "card_hold", amountPence: 0 } }).status, "not_required");
 });
 
-test("cancellation tiers follow the client's T&C 1.5.2: >=48h 100%, >24h<48h 75%, >23h<=24h 50%, <=23h 0%", () => {
-  const pct = (h) => getRefundTier(h).refundPercent;
-  assert.equal(pct(72), 100);
-  assert.equal(pct(48), 100); // exactly 48h is a full refund
+test("cancellation tiers follow the client's T&C 1.5.2: >72h 100%, 48-72h 50%, <48h 0%", () => {
+  const pct = (h) => getRefundTier(h, { cancellationPolicy: "72-48" }).refundPercent;
+  assert.equal(pct(200), 100);
+  assert.equal(pct(72.01), 100);
+  assert.equal(pct(72), 50); // "more than 72" is needed for a full refund
+  assert.equal(pct(60), 50);
+  assert.equal(pct(48), 50);
+  assert.equal(pct(47.99), 0);
+  assert.equal(pct(1), 0);
+  assert.equal(pct(-5), 0); // past check-in
+});
+
+test("bookings made before the 72/48 policy keep the tiers they were booked under", () => {
+  const pct = (h) => getRefundTier(h, {}).refundPercent;
+  assert.equal(pct(48), 100);
   assert.equal(pct(47.9), 75);
   assert.equal(pct(24.01), 75);
-  assert.equal(pct(24), 50); // exactly 24h is 50%
-  assert.equal(pct(23.5), 50);
+  assert.equal(pct(24), 50);
   assert.equal(pct(23.01), 50);
-  assert.equal(pct(23), 0); // exactly 23h is 0%
-  assert.equal(pct(1), 0);
-  assert.equal(pct(0), 0);
-  assert.equal(pct(-5), 0); // past check-in
+  assert.equal(pct(23), 0);
 });
 
 test("0% cancellation: no Stripe refund, but payment is marked so the host's retained share is paid", async () => {
