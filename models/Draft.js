@@ -33,6 +33,8 @@ const draftSchema = new mongoose.Schema(
     // (server.js) knows who's due for the next one, rather than re-emailing
     // every host with a draft on every run.
     lastReminderSentAt: { type: Date, default: null },
+    // When the host was last warned the draft will be removed (utils/draftExpiry.js).
+    removalWarnedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

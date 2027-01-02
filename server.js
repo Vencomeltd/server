@@ -237,7 +237,10 @@ cron.schedule("0 * * * *", async () => {
     const Draft = require("./models/Draft");
     const sendEmail = require("./utils/sendEmail");
     const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const { WARN_AFTER_DAYS } = require("./utils/draftExpiry");
     const dueDrafts = await Draft.find({
+      // Older drafts get the removal warning instead (utils/draftExpiry.js).
+      updatedAt: { $gt: new Date(Date.now() - WARN_AFTER_DAYS * 24 * 60 * 60 * 1000) },
       $or: [
         { lastReminderSentAt: null, createdAt: { $lte: cutoff } },
         { lastReminderSentAt: { $lte: cutoff } },
@@ -261,8 +264,8 @@ cron.schedule("0 * * * *", async () => {
           })),
           category: "reminder",
         });
-        draft.lastReminderSentAt = new Date();
-        await draft.save();
+        // timestamps: false -- a reminder is not an edit, and updatedAt is the removal clock.
+        await Draft.updateOne({ _id: draft._id }, { lastReminderSentAt: new Date() }, { timestamps: false });
       } catch (err) {
         console.error(`[Draft Reminder] Failed to email host for draft ${draft._id}:`, err.message);
       }
@@ -272,6 +275,8 @@ cron.schedule("0 * * * *", async () => {
     console.error("[Draft Reminder] Cron error:", err.message);
   }
 });
+
+require("./utils/draftExpiry")();
 
 app.use(
   "/api/payments/webhook",

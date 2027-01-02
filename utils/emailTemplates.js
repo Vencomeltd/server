@@ -39,7 +39,17 @@ const TEMPLATES = {
     subject: "Finish your listing on VenCome",
     heading: "Finish your listing 📋",
     body:
-      "Hi **{{firstName}}**,\n\nYour listing is still saved as a draft and isn't visible to tenants yet. It only takes a few minutes to finish and start receiving bookings.\n\n{{details}}\n\n{{button}}\n\nWe'll keep saving your progress, and remind you again if it's still incomplete.",
+      "Hi **{{firstName}}**,\n\nYour listing is still saved as a draft and isn't visible to tenants yet. It only takes a few minutes to finish and start receiving bookings.\n\n{{details}}\n\n{{button}}\n\nWe'll keep saving your progress, and remind you again if it's still incomplete.\n\nDrafts that aren't edited for 30 days are removed. We'll email you before that happens.",
+  },
+  draft_removal: {
+    name: "Draft about to be removed",
+    description: "To a host a week before an unpublished draft that hasn't been edited for a month is removed.",
+    variables: { firstName: "Sam", spaceName: "Private two desk office", date: "4 November 2026", button: "" },
+    blocks: ["button"],
+    subject: "Your draft listing will be removed on {{date}}",
+    heading: "Your draft is about to be removed",
+    body:
+      "Hi **{{firstName}}**,\n\nYour draft listing **{{spaceName}}** hasn't been edited for a while. Unpublished drafts are removed after a month, so this one will be deleted on **{{date}}**.\n\nTo keep it, open it and press Save Draft, or finish and publish it.\n\n{{button}}",
   },
   booking_request: {
     name: "Booking request (to host)",
